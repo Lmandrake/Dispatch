@@ -35,6 +35,7 @@ but note `refer`'s aliases name the non-reasoning published rows either way, so 
 `think` verdict is the `nothink` evidence relabelled. Stdlib only.
 """
 import argparse
+import json
 import os
 import pathlib
 import sys
@@ -53,6 +54,8 @@ def _show_retired(args) -> int:
     """The retired-evidence view. Reads routing/routing-table.json -- our own
     superseded sweeps -- and is reachable only via --from-retired-table."""
     table = router.load_table()
+    roster_path = router.DEFAULT_TABLE_PATH.with_name("roster.json")
+    roster = json.loads(roster_path.read_text()) if roster_path.exists() else None
     acts = (sorted(table.get("activities", {}))
             if args.all or not args.activity else [args.activity])
     print(f"# Routing — {args.mode} mode, local egress")
@@ -60,7 +63,7 @@ def _show_retired(args) -> int:
           "ruled out of use\n#         2026-10-01. Shown on request only. Drop "
           "--from-retired-table for published figures.\n")
     for act in acts:
-        rec = router.recommend(table, act, mode=args.mode)
+        rec = router.recommend(table, act, mode=args.mode, roster=roster)
         print(f"[{rec['tier']:8}] {act:4} {router.explain(rec)}")
         for alt in rec.get("alternatives", []):
             if alt["eff_success"] is not None:
@@ -149,12 +152,17 @@ def _run(args) -> int:
         banner += "  (CHECK THIS OUTPUT)"
     if res.get("retried"):
         banner += "  (retried once at double the budget)"
-    print(banner + "\n")
-    if res["truncated"]:
-        # Exit non-zero: there is no answer here, and a caller redirecting stdout to
-        # a file must not end up with an empty file and a success code.
+    # 🔴 THE BANNER IS HELD until we know there is an answer, and goes to stderr when there is not
+    # (audit 2026-11-17). It used to print to STDOUT here, before the truncation check below, so
+    # `route run E3 > out.txt` on a double-truncation left a ~40-byte out.txt holding only the
+    # banner and exit 4 -- breaking this very function's promise that "a caller redirecting stdout
+    # to a file must not end up with an empty file and a success code". It ended up with a
+    # NON-empty file and no answer in it, which is worse: it survives an is-non-empty check.
+    if res["truncated"] or res.get("empty"):
+        print(banner, file=sys.stderr)
         print(f"NO OUTPUT: {res.get('reason')}", file=sys.stderr)
-        return 4
+        return 4 if res["truncated"] else 6
+    print(banner + "\n")
     print(res["output"])
     return 0
 

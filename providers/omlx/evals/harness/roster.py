@@ -123,15 +123,31 @@ def check_drift(roster: dict, table: dict) -> dict:
     untested = sorted(live - ranked)
     missing = sorted(ranked - live)
 
+    # 🔴 A DOWN SERVER IS NOT A FLEET OF RETIRED MODELS (audit 2026-11-17). When oMLX discovery
+    # fails, main() prints a warning and writes a roster with zero local models; every table-ranked
+    # `omlx/*` ref then landed in `missing`, and the skill says "a model in `missing` is never
+    # selected" -- so the mandated staleness check reported the whole local fleet as gone because
+    # nothing was listening. Local refs are held back as `unknown_local` instead, which is neither
+    # missing nor clean: a consumer must not select on them, and must not conclude they are retired.
+    local_ok = roster.get("local_discovery_ok")
+    unknown_local: list[str] = []
+    if local_ok is False:
+        unknown_local = [r for r in missing if r.startswith("omlx/")]
+        missing = [r for r in missing if not r.startswith("omlx/")]
+
     return {
         "untested": untested,
         "missing": missing,
+        "unknown_local": unknown_local,
+        "local_discovery_ok": local_ok,
         "hash_mismatch": mismatch,
         "age_days": age,
         "stale": bool(age is not None and age > STALE_AFTER_DAYS),
-        # Clean means a consumer can trust the table as current. An unknown
-        # hash is not clean: it is an unverified claim.
-        "clean": not untested and not missing and mismatch is False,
+        # Clean means a consumer can trust the table as current. An unknown hash is not clean: it is
+        # an unverified claim. Nor is a roster whose local half could not be read -- that is the
+        # "could not look" case, and it must never read as "all present and correct".
+        "clean": (not untested and not missing and not unknown_local
+                  and mismatch is False and local_ok is not False),
     }
 
 
@@ -259,6 +275,7 @@ def main() -> int:
     args = ap.parse_args()
 
     entries: list[dict] = []
+    local_discovery_ok = True
     try:
         key = None
         settings = pathlib.Path(os.environ.get("OMLX_SETTINGS") or (pathlib.Path.home() / ".omlx" / "settings.json"))
@@ -266,8 +283,11 @@ def main() -> int:
             key = (json.loads(settings.read_text()).get("auth") or {}).get("api_key")
         entries += discover_omlx(args.omlx_endpoint, key)
     except Exception as e:
+        # Recorded in the roster, not only on stderr: check_drift needs to tell "the local fleet is
+        # gone" from "nobody answered the door" (audit 2026-11-17).
+        local_discovery_ok = False
         print(f"warning: oMLX discovery failed ({type(e).__name__}: {e}); "
-              f"local models absent from this roster", file=sys.stderr)
+              f"local models UNREADABLE in this roster (not absent -- unknown)", file=sys.stderr)
 
     if not args.skip_sanctioned:
         try:
@@ -286,6 +306,7 @@ def main() -> int:
 
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     roster = build_roster(entries, now, load_sanctioned())
+    roster["local_discovery_ok"] = local_discovery_ok
 
     out = pathlib.Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -315,6 +336,13 @@ def main() -> int:
     print(f"  missing (ranked, no longer present): {len(drift['missing'])}")
     for ref in drift["missing"]:
         print(f"    {ref}")
+    if drift.get("unknown_local"):
+        print(f"  UNKNOWN (local discovery failed, so these were NOT checked): "
+              f"{len(drift['unknown_local'])}")
+        for ref in drift["unknown_local"]:
+            print(f"    {ref}")
+        print("    ^ these are not retired: the oMLX server did not answer. Start it and re-run "
+              "before treating any of them as gone.")
     mismatch = drift["hash_mismatch"]
     print("  roster_hash: " + (
         "unknown -- the table carries no hash, so nothing was compared"

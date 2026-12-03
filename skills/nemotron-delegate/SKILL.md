@@ -155,16 +155,28 @@ may end with no answer; always bound the turns and handle the empty case.
 - It's a handful of tokens — the round-trip and rate limit aren't worth it.
 - The output would name files, paths or APIs you cannot cheaply confirm exist —
   free models confabulate specific-looking references (see the rule above).
+- The input is work-sensitive or non-public (proposal text, non-public task data).
+  The free-tier key is on a personal account, so this lane is for public content
+  only; do such a subtask yourself (Fetcher's BUILD offload snippet, 2026-08-26).
 
 ## Good delegation patterns (with copy-paste recipes)
 
-- **Fan-out summarization** — summarize many files, then you synthesize:
+- **Fan-out summarization** — summarize many files, then you synthesize. 🔴 **Mark each failure in
+  the output and carry a non-zero status**: `nemo call` writes its error to stderr and nothing to
+  stdout, and a bare loop's exit status is only the LAST iteration's — so 8 of 40 files 429ing (the
+  free tier flaps, see above) left 40 headers, 32 bodies and exit 0, and an agent synthesising from
+  that concluded those 8 documents were empty.
   ```bash
+  fail=0
   for f in docs/*.md; do
     echo "== $f =="
-    nemo call nvidia/nemotron-3-nano-30b-a3b "Summarize in 3 bullets:\n$(cat "$f")"
+    nemo call nvidia/nemotron-3-nano-30b-a3b "Summarize in 3 bullets:\n$(cat "$f")" \
+      || { echo "!! FAILED: $f (no summary above -- NOT an empty document)"; fail=1; }
   done
+  exit $fail
   ```
+  Then **count the bodies against the headers** before you synthesize. A `== file ==` with nothing
+  under it is a missing measurement, never a finding about that file.
 - **Structured extraction** — free model emits JSON, you validate the schema:
   ```bash
   nemo call openai/gpt-oss-20b "Extract to JSON {name,email,role}: $TEXT" --json

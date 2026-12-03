@@ -8,21 +8,78 @@
     "external": "a third party; public material only"
   },
   "destinations": {
-    "chatgpt": {"kind": "consult", "exposure": "external", "ranked": false,
-                "repo": "providers/chatgpt", "skill": "chatgpt-consult",
-                "probe": ["bin/probe.py", "--json", "--repo", "{caller}"],
-                "for": "a second model reading the work cold, and open-web research"},
-    "jev": {"kind": "consult", "exposure": "external", "ranked": false,
-            "repo": "providers/jev", "skill": "consult-jev",
-            "probe": ["bin/probe.py", "--json"],
-            "for": "a commercial API second opinion with typed answers"},
-    "nemotron": {"kind": "consult", "exposure": "external", "ranked": false,
-                 "repo": "providers/nemotron", "skill": "nemotron-delegate",
-                 "probe": ["bin/probe.py", "--json"],
-                 "for": "NVIDIA's free hosted models; public data only"},
-    "fetcher": {"kind": "web", "exposure": "external", "ranked": false,
-                "repo": "<fetcher checkout>", "skill": "fetcher",
-                "probe": ["bin/probe.py", "--json"],
-                "for": "web retrieval, not a model: queries and URLs leave the organisation"}
+    "chatgpt": {
+      "kind": "consult",
+      "exposure": "external",
+      "ranked": false,
+      "repo": "providers/chatgpt",
+      "skill": "chatgpt-consult",
+      "probe": [
+        "bin/probe.py",
+        "--json",
+        "--repo",
+        "{caller}"
+      ],
+      "for": "a second model reading the work cold, and open-web research"
+    },
+    "jev": {
+      "kind": "consult",
+      "exposure": "external",
+      "ranked": false,
+      "repo": "providers/jev",
+      "skill": "consult-jev",
+      "probe": [
+        "bin/probe.py",
+        "--json"
+      ],
+      "for": "a commercial API second opinion with typed answers"
+    },
+    "nemotron": {
+      "kind": "consult",
+      "exposure": "external",
+      "ranked": false,
+      "repo": "providers/nemotron",
+      "skill": "nemotron-delegate",
+      "probe": [
+        "bin/probe.py",
+        "--json"
+      ],
+      "for": "NVIDIA's free hosted models; public data only"
+    },
+    "fetcher": {
+      "kind": "web",
+      "exposure": "external",
+      "ranked": false,
+      "repo": "<fetcher checkout>",
+      "skill": "fetcher",
+      "probe": [
+        "bin/probe.py",
+        "--json"
+      ],
+      "for": "web retrieval, not a model: queries and URLs leave the organisation"
+    },
+    "openrouter": {
+      "kind": "consult",
+      "exposure": "external",
+      "ranked": false,
+      "repo": "providers/openrouter",
+      "probe": [
+        "bin/probe.py",
+        "--json"
+      ],
+      "for": "OpenRouter's free models (50 requests/day); public data only"
+    },
+    "antigravity": {
+      "kind": "consult",
+      "exposure": "external",
+      "ranked": false,
+      "repo": "providers/antigravity",
+      "probe": [
+        "bin/probe.py",
+        "--json"
+      ],
+      "for": "Google Antigravity science-program Gemini 4 (free to about 2027-05); public data only",
+      "skill": "consult-gemini"
+    }
   }
 }

@@ -63,6 +63,8 @@ table that used to live only in a private plugin's skill.
 | (private) | an enterprise plugin repo on `$DISPATCH_PROVIDER_PATHS`, registered by the overlay's `enterprise/overlay.json` (optional) | its own probe |
 | jev | `providers/jev` | `bin/probe.py --json` |
 | nemotron | `providers/nemotron` (in this repo) | `bin/probe.py --json` |
+| antigravity | `providers/antigravity` (in this repo) | `bin/probe.py --json` (runs `agy -p /usage`) |
 | fetcher | the Fetcher checkout | `bin/probe.py --json` |
+| openrouter | `providers/openrouter` (in this repo) | `bin/probe.py --json` |
 
 Fetcher is listed by `where` and never ranked: it retrieves the web, it is not a model.

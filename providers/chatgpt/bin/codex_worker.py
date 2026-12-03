@@ -15,8 +15,8 @@ The boundary, and why each piece is there:
   leaves the machine is exactly the scanned prompt. bubblewrap cannot create namespaces in this
   container (measured), so Codex's sandbox stays `read-only` and fails closed rather than being
   swapped for danger-full-access.
-* **One serialized worker.** A host flock wraps each COMPLETE `codex exec`, because concurrent jobs on
-  one credential copy race the refresh-token rotation. Credentials live only in the credential home
+* **Up to five runs at once per profile** (CODEX_CONSULT_SLOTS). They share one home, never copies of its auth.json;
+  a token with under 24 h left makes the run hold the home alone, so renewals never meet. Credentials live only in the credential home
   (mode 700), mounted writable at /codex; this module never writes auth.json.
 * **Two profiles, two logins.** `review` (default) is the locked worker above. `research` (user
   ruling 2026-10-07) uses a SEPARATE credential home (`CODEX_RESEARCH_HOME`), codex/config.research.toml
@@ -29,6 +29,7 @@ The boundary, and why each piece is there:
 from __future__ import annotations
 
 import argparse
+import base64
 import dataclasses
 import fcntl
 import hashlib
@@ -71,6 +72,12 @@ EXIT_CODES = {COMPLETED: 0, REFUSED: 2, AUTH_REQUIRED: 20, ALLOWANCE_EXHAUSTED: 
 
 AUTH_MARKERS = ("401", "unauthorized", "not logged in", "refresh token", "token expired",
                 "please log in", "login again", "re-authenticate", "invalid_grant", "403 forbidden")
+# A short reply that only says it could not read or could not comply is a TRANSPORT_ERROR, not an
+# answer (see classify). Kept in step with RimMandrake's gpt_consult.py, which carries the same list.
+REFUSAL_MARKERS = ("i cannot read", "i can't read", "unable to read", "i haven't read",
+                   "i have not read", "no filesystem-reading", "please attach or paste",
+                   "i'm blocked by", "i am blocked by", "cannot access the files")
+REFUSAL_MAX_CHARS = 2000
 ALLOWANCE_MARKERS = ("429", "usage limit", "rate limit", "quota", "limit reached",
                      "too many requests", "usage_limit", "insufficient_quota", "purchase more")
 
@@ -232,32 +239,63 @@ def logged_in(profile: str = REVIEW) -> bool:
     return (home_for(profile) / "auth.json").is_file()
 
 
+SLOTS = int(os.environ.get("CODEX_CONSULT_SLOTS", "5"))   # danger: an unmeasured number of runs at once on one account
+RENEW_AHEAD_S = 24 * 3600   # inside this much of a token's life, run alone (boundary.md "renew ahead")
+
+
+def token_seconds_left(profile: str = REVIEW) -> float | None:
+    """Seconds left on the profile's access token. None = could not read it (never treated as plenty)."""
+    try:
+        tok = json.loads((home_for(profile) / "auth.json").read_text())["tokens"]["access_token"]
+        part = tok.split(".")[1]
+        return float(json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))["exp"]) - time.time()
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        return None
+
+
 class WorkerLock:
-    """Host-wide flock around one complete codex run, one lock PER PROFILE (each credential copy
-    has its own refresh-token rotation to protect). Waits (queues) up to `wait` seconds."""
+    """Up to SLOTS codex runs at once per profile. Codex renews a token only in its last 300 s and a shared home
+    survives that (measured 2026-11-23: 6 of 6, 2 of 2 rounds), so calls share the home. With under RENEW_AHEAD_S
+    left, or an unreadable token, the run holds the home alone. Waits (queues) up to `wait` seconds."""
 
     def __init__(self, wait: float, profile: str = REVIEW):
-        self.wait, self.fh, self.home = wait, None, home_for(profile)
+        self.wait, self.held, self.home, self.profile = wait, [], home_for(profile), profile
+
+    def _try(self, name: str, how: int) -> bool:
+        fh = (self.home / name).open("w")
+        try:
+            fcntl.flock(fh, how | fcntl.LOCK_NB)
+        except OSError:
+            fh.close()
+            return False
+        self.held.append(fh)
+        return True
+
+    def _acquire(self) -> bool:
+        left = token_seconds_left(self.profile)
+        alone = left is None or left < RENEW_AHEAD_S
+        if not self._try(".worker.renew.lock", fcntl.LOCK_EX if alone else fcntl.LOCK_SH):
+            return False
+        if alone or any(self._try(f".worker.slot.{i}", fcntl.LOCK_EX) for i in range(SLOTS)):
+            return True
+        self.__exit__()
+        return False
 
     def __enter__(self):
         self.home.mkdir(mode=0o700, exist_ok=True)
-        self.fh = (self.home / ".worker.lock").open("w")
         until, waited = time.time() + self.wait, False
-        while True:
-            try:
-                fcntl.flock(self.fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                return self
-            except OSError:
-                if time.time() >= until:
-                    self.fh.close()
-                    raise TimeoutError("codex worker lock not acquired before the deadline")
-                if not waited:
-                    log("another codex consult holds the worker lock; queueing")
-                    waited = True
-                time.sleep(0.5)
+        while not self._acquire():
+            if time.time() >= until:
+                raise TimeoutError("codex worker slot not acquired before the deadline")
+            if not waited:
+                log("every codex slot is taken (or a run holds the home alone); queueing")
+                waited = True
+            time.sleep(0.5)
+        return self
 
     def __exit__(self, *exc):
-        self.fh.close()
+        while self.held:
+            self.held.pop().close()
 
 
 # ------------------------------------------------------------------ events
@@ -286,6 +324,18 @@ def classify(events: list[dict], returncode: int, stderr: str = "") -> Result:
             if isinstance(e.get(k), str):
                 model = e[k]
     if completed and answer.strip() and not failed:
+        # 🔴 A refusal is not an answer. Measured 2026-11-17: a consult whose packet was MOUNTED
+        # rather than inlined returned 331 bytes of "I'm blocked by the session's tool access... I
+        # haven't read them and won't invent findings" -- non-empty, so `answer.strip()` passed, and
+        # it was recorded with sent=True and a transcript an agent read as a review. Length is the
+        # discriminator: a real review is long and may QUOTE these words while reviewing.
+        if len(answer.strip()) <= REFUSAL_MAX_CHARS:
+            low_ans = answer.lower()
+            hit = next((m for m in REFUSAL_MARKERS if m in low_ans), None)
+            if hit:
+                return Result(TRANSPORT_ERROR, answer=answer, thread_id=thread, model=model, usage=usage,
+                              message="the model refused rather than answered (%d chars, matched %r)"
+                                      % (len(answer.strip()), hit))
         return Result(COMPLETED, answer=answer, thread_id=thread, model=model, usage=usage)
     # The final error is the verdict; earlier ones may be retried noise (e.g. WebSocket fallback).
     last = (errors[-1] if errors else stderr.strip()[-500:] or f"codex exited {returncode}")

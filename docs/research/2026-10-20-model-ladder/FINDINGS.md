@@ -75,6 +75,10 @@ can check: try Claude Haiku 5.5 first"), and its Haiku 5.5 system card says Haik
 
 ## Proposed rule (not yet wired into `bin/delegate`)
 
+> **Superseded 2026-10-31:** the owner banned Haiku everywhere for its error rate, so the Haiku
+> rung below is withdrawn and Sonnet is the floor. The live ladder is `dispatchlib/tiers.py`
+> (`bin/delegate tier`); this section is the 2026-10-20 proposal as written.
+
 - **Haiku** only when a mechanical check of the output runs before anyone relies on it
   (tests, schema, compiler, exact-match lookup, a grep that can be re-run), and the
   dispatcher escalates on a failed check. Searches and inventories whose result the caller

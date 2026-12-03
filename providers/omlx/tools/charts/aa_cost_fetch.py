@@ -152,14 +152,48 @@ def cost_total(rec: dict) -> float | None:
     return float(t) if isinstance(t, (int, float)) else None
 
 
-def harvest(slugs=SLUGS) -> dict[str, dict]:
-    """Union the model records across pages, keyed by AA's display name."""
+#: AA's own name for the index generation, scraped from the page prose.
+#:
+#: 🔴 THE INDEX IS REDEFINED UNDER US, AND THE REDEFINITION IS NOT A DRIFT.
+#: Measured 2026-11-06: the live pages declare `Intelligence Index v5.0.1` while the
+#: older `references/artificial-analysis.json` snapshot declares v4.3.2 -- and v5 is a
+#: harder suite (9 evaluations including TerminalBench 4.0 and FrontierCode 2.0, where
+#: a small model can score a literal 0). Every one of the 21 rows that disagrees between
+#: the two snapshots moved DOWN, by 14% to 77%; `Qwen3.8 27B` halved at every effort
+#: setting. So a v4 number and a v5 number are NOT the same measurement of the same
+#: thing and must never share an axis. `carry_forward` is what mixes them -- it is still
+#: the right behaviour (losing a model silently is worse) but a carried row is now
+#: carried ACROSS AN INDEX REDEFINITION, which is why it is stamped with the version
+#: it was measured under and not merely a date.
+INDEX_VERSION_RE = re.compile(r"Intelligence Index v(\d+(?:\.\d+)*)")
+
+
+def index_version(buf: str) -> str | None:
+    """The longest index-version string the page declares, or None.
+
+    The prose carries both `v5` and `v5.0.1`; the longest is the specific one.
+    """
+    found = set(INDEX_VERSION_RE.findall(buf))
+    return f"v{max(found, key=len)}" if found else None
+
+
+def harvest(slugs=SLUGS) -> tuple[dict[str, dict], str | None]:
+    """Union the model records across pages, keyed by AA's display name.
+
+    Returns `(models, index_version)`. The version is read from the page prose, so
+    every fresh row can be stamped with the index generation it was measured under.
+    """
     models: dict[str, dict] = {}
+    versions: set[str] = set()
     for slug in slugs:
         html = fetch(slug)
         if not html:
             continue
-        recs = records(flight_payload(html))
+        buf = flight_payload(html)
+        v = index_version(buf)
+        if v:
+            versions.add(v)
+        recs = records(buf)
         added = 0
         for r in recs:
             name = r.get("name")
@@ -182,6 +216,17 @@ def harvest(slugs=SLUGS) -> dict[str, dict]:
             t = r.get("intelligenceIndexTimePerTask")
             if isinstance(t, (int, float)) and t > 0:
                 row["secondsPerTask"] = float(t)
+            # Per-evaluation score, cost, output tokens and time for one task of each
+            # benchmark in the index. Chart 08 needs these: cost-to-success on ONE task
+            # (cost / pass rate) is where a cheap model's retries show, and the index
+            # total hides it.
+            evs = r.get("intelligenceIndexEvaluations")
+            if isinstance(evs, list) and evs:
+                row["evaluations"] = {
+                    e["slug"]: {k: e[k] for k in
+                                ("score", "costPerTask", "outputTokensPerTask",
+                                 "timePerTask") if isinstance(e.get(k), (int, float))}
+                    for e in evs if isinstance(e, dict) and e.get("slug")}
             prev = models.get(name)
             # MERGE field-by-field rather than picking a winning record. A page
             # ships the same model more than once with different fields populated,
@@ -197,8 +242,18 @@ def harvest(slugs=SLUGS) -> dict[str, dict]:
                 if gained:
                     prev.update({k: row[k] for k in gained})
                     added += 1
-        print(f"  {slug}: {len(recs)} records, {added} new/upgraded")
-    return models
+        print(f"  {slug}: {len(recs)} records, {added} new/upgraded"
+              + (f", index {v}" if v else ", index version NOT DECLARED"))
+    # Two pages declaring different generations at once would make the union itself
+    # mixed, with nothing downstream able to separate the rows. Refuse to name either.
+    if len(versions) > 1:
+        print(f"  pages disagree on the index version: {sorted(versions)}; "
+              "recording none", file=sys.stderr)
+    version = next(iter(versions)) if len(versions) == 1 else None
+    if version:
+        for row in models.values():
+            row["indexVersion"] = version
+    return models, version
 
 
 def carry_forward(models: dict, prior: dict, prior_date: str) -> list[str]:
@@ -208,6 +263,13 @@ def carry_forward(models: dict, prior: dict, prior_date: str) -> list[str]:
     had, and the chart then drops the model with no gate failing. Fill the gap from the
     prior snapshot and mark the row `carriedFrom` so it is visibly stale, not fresh.
     Returns the names carried, for the run log.
+
+    🔴 `carriedFrom` is NOT a proxy for which index generation a row's score belongs to,
+    and reading it as one is the error this file now guards against. A WHOLE-ROW carry
+    brings an old score forward; a COST-ONLY carry keeps the freshly-measured score and
+    borrows only the x axis. Both get `carriedFrom`. `indexVersion` is the field that
+    says what the score means, and a carried row inherits the prior snapshot's version
+    or, where the prior recorded none, `"unknown"` -- never the live one.
     """
     carried = []
     for name, old in prior.items():
@@ -215,18 +277,30 @@ def carry_forward(models: dict, prior: dict, prior_date: str) -> list[str]:
         if new is None:
             # Any row, cost-bearing or not: the fleet map names estimated rows too, and
             # a payload that thins out (2026-10-28: 698 -> 210 rows) must not delete them.
-            models[name] = dict(old, carriedFrom=old.get("carriedFrom", prior_date))
+            models[name] = dict(old, carriedFrom=old.get("carriedFrom", prior_date),
+                                indexVersion=old.get("indexVersion", "unknown"))
             carried.append(name)
         elif "costPerTask" not in new and "costPerTask" in old:
+            # The SCORE here is fresh, so `indexVersion` stays whatever harvest stamped.
             new["costPerTask"] = old["costPerTask"]
             new["carriedFrom"] = old.get("carriedFrom", prior_date)
             carried.append(name)
     return carried
 
 
+def version_census(models: dict) -> dict[str, int]:
+    """How many rows sit on each index generation. `{}` when nothing is stamped."""
+    out: dict[str, int] = {}
+    for v in models.values():
+        k = v.get("indexVersion")
+        if k:
+            out[k] = out.get(k, 0) + 1
+    return out
+
+
 def main() -> int:
     print(f"fetching {len(SLUGS)} model pages from artificialanalysis.ai")
-    models = harvest()
+    models, version = harvest()
     if not models:
         print("REFUSING to write: harvested nothing", file=sys.stderr)
         return 1
@@ -237,6 +311,12 @@ def main() -> int:
         carried = []
     for n in carried:
         print(f"  carried forward from the previous snapshot: {n}")
+    census = version_census(models)
+    print(f"index generations present: {census or 'none stamped'}")
+    if len(census) > 1:
+        print("  🔴 this snapshot MIXES index generations. A v4 score and a v5 score "
+              "are different measurements: do not plot them on one axis without "
+              "separating them by `indexVersion`.", file=sys.stderr)
     with_cost = sum(1 for v in models.values() if "costPerTask" in v)
     if with_cost == 0:
         print("REFUSING to write: no record carries a cost, which means the "
@@ -254,7 +334,16 @@ def main() -> int:
                    "Sum of the per-evaluation weightedCostPerTask values. "
                    "OVERWHELMINGLY INPUT TOKENS (for Qwen3.8 27B, $2.40 of "
                    "$2.49), so it is not comparable to a generation-only rate.",
-        "_y_axis": "intelligenceIndex = AA Intelligence Index.",
+        "_y_axis": "intelligenceIndex = AA Intelligence Index. 🔴 READ "
+                   "`indexVersion` PER ROW BEFORE COMPARING TWO SCORES. AA "
+                   "redefines this index, and a redefinition is not a drift: "
+                   "every one of the 21 rows that disagrees between the v4.3.2 "
+                   "snapshot and v5.0.1 moved DOWN, by 14% to 77%, and "
+                   "Qwen3.8 27B halved at every effort setting. Rows carried "
+                   "forward keep the version they were measured under, so a "
+                   "single file can hold both.",
+        "_index_version": version or "unknown",
+        "_index_version_census": census,
         "_basis_note": "intelligenceIndexIsEstimated is AA's OWN flag, kept "
                        "verbatim. An estimated score is not a measurement and "
                        "must not be plotted or ranked as one. Every record "

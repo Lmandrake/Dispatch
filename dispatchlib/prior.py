@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 import pathlib
 
 from dispatchlib.omlx import OMLX_REPO, harness
@@ -95,7 +96,10 @@ GAPS = {
 #:
 #: Load-balanced aliases (`-lb-1`, `-load-balanced`) are deliberately absent: they are
 #: the same weights behind a different route and would triple every list.
-GATEWAY_FAMILY_SUFFIXES = {
+#: Fallback mapping if Lodestar's `sync/models.json` is absent on a standalone checkout.
+_FALLBACK_GATEWAY_FAMILY_SUFFIXES = {
+    "anthropic.claude-opus-5-5": "Claude Opus 5.5",
+    "anthropic.claude-sonnet-5-5": "Claude Sonnet 5.5",
     "anthropic.claude-opus-5": "Claude Opus 5",
     "anthropic.claude-sonnet-5": "Claude Sonnet 5",
     "anthropic.claude-opus-4-8": "Claude Opus 4.8",
@@ -103,12 +107,46 @@ GATEWAY_FAMILY_SUFFIXES = {
 }
 
 
+def _load_gateway_family_suffixes() -> dict[str, str]:
+    """Derive gateway model id suffixes -> AA family name from Lodestar's `sync/models.json`."""
+    cands: list[pathlib.Path] = []
+    env = os.environ.get("LODESTAR_MODELS_PATH", "").strip()
+    if env:
+        cands.append(pathlib.Path(env).expanduser())
+    cands.append(REPO.parent / "Lodestar" / "sync" / "models.json")
+    cands.append(pathlib.Path.home() / "dev" / "Lodestar" / "sync" / "models.json")
+    for path in cands:
+        if path.is_file():
+            try:
+                doc = json.loads(path.read_text(encoding="utf-8"))
+                out: dict[str, str] = {}
+                for mid, entry in (doc.get("models") or {}).items():
+                    if entry.get("provider") != "anthropic" or entry.get("banned"):
+                        continue
+                    fam = entry.get("aa_family")
+                    if not fam:
+                        continue
+                    out["anthropic." + mid] = fam
+                    for extra in entry.get("gateway_suffixes") or ():
+                        out[str(extra)] = fam
+                if out:
+                    return out
+            except (OSError, ValueError, TypeError):
+                pass
+    return dict(_FALLBACK_GATEWAY_FAMILY_SUFFIXES)
+
+
+GATEWAY_FAMILY_SUFFIXES = _load_gateway_family_suffixes()
+
+
 def gateway_family_for(gid: str) -> str | None:
     """The AA family name for a real wire id, matched by SUFFIX -- never by a
     hardcoded region prefix, so this resolves the same way regardless of which
     account's prefix the gateway puts in front of `anthropic.*`."""
-    return next((name for suffix, name in GATEWAY_FAMILY_SUFFIXES.items()
-                if gid.endswith(suffix)), None)
+    for suffix in sorted(GATEWAY_FAMILY_SUFFIXES, key=len, reverse=True):
+        if gid.endswith(suffix):
+            return GATEWAY_FAMILY_SUFFIXES[suffix]
+    return None
 
 def _consults() -> dict:
     """The by-name destinations and what each is for, from `routing/destinations.json`.

@@ -284,13 +284,18 @@ def _harness(args) -> int:
 
 
 def _second_opinion(args) -> int:
-    gpt_ready, gpt_why = None, ""
-    if args.independence and not args.no_probe:
-        spec = cap.destinations().get("chatgpt")
-        pr = cap.run_probe("chatgpt", spec, offline=True) if spec else {"ready": False,
-                                                                        "why": "not registered"}
-        gpt_ready, gpt_why = pr["ready"], pr.get("why", "")
-    r = S2.recommend(independence=args.independence, gpt_ready=gpt_ready, gpt_why=gpt_why)
+    def probe(name):
+        spec = cap.destinations().get(name)
+        pr = cap.run_probe(name, spec, offline=True) if spec else {"ready": False,
+                                                                   "why": "not registered"}
+        return pr["ready"], pr.get("why", "")
+    gpt_ready, gpt_why, gem_ready, gem_why = None, "", None, ""
+    if not args.no_probe:
+        gem_ready, gem_why = probe("antigravity")
+        if args.independence:
+            gpt_ready, gpt_why = probe("chatgpt")
+    r = S2.recommend(independence=args.independence, gpt_ready=gpt_ready, gpt_why=gpt_why,
+                     gemini_ready=gem_ready, gemini_why=gem_why)
     if args.json:
         print(json.dumps(r, indent=2, default=list))
         return 0
@@ -494,8 +499,11 @@ def main(argv=None) -> int:
     r.add_argument("--json", action="store_true")
     r.set_defaults(fn=_route)
 
+    # Note: Fable is chosen by the ladder (Lodestar 45-subagents.md) for the listed cases
+    # (Conductor seat, whole-deliverable, blank-page design, one escalation); this picker never recommends it.
     t = sub.add_parser("tier", help="which Claude tier (sonnet/opus) a "
-                                    "subagent spawn gets")
+                                    "subagent spawn gets; never recommends fable "
+                                    "(the ladder picks Fable for its listed cases)")
     t.add_argument("kind", choices=list(T.KINDS))
     t.add_argument("--check", metavar="CMD",
                    help="the mechanical check that will run on the output. With "
@@ -520,10 +528,10 @@ def main(argv=None) -> int:
     h.set_defaults(fn=_harness)
 
     so = sub.add_parser("second-opinion", help="which second pass a review gets "
-                                                "(GPT, a second Opus, a Sonnet critic)")
+                                                "(Gemini, GPT, a second Opus, a Sonnet critic)")
     so.add_argument("--independence", action="store_true",
                     help="assurance needs a different provider, account and lineage")
-    so.add_argument("--no-probe", action="store_true", help="do not ask the chatgpt probe")
+    so.add_argument("--no-probe", action="store_true", help="do not ask the chatgpt or antigravity probe")
     so.add_argument("--json", action="store_true")
     so.set_defaults(fn=_second_opinion)
 

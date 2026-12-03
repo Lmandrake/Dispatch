@@ -1,39 +1,20 @@
-# Consulting from Windows/WSL: the native `codex.exe` route, and lessons from running it
+# Consulting from WSL or Linux: one door, the Linux Codex CLI
 
-The container transport in `SKILL.md` needs Colima, which a Windows/WSL2 machine does not have.
-There the working route is the Windows Codex CLI (`codex.exe exec`) driven from WSL. The reference
-implementation is a small (about 100 lines) `gpt_consult.py` wrapper (it needs a `find_codex_cli()` and a `wsl_to_win()` helper).
-Copy its shape rather than re-deriving it, because each line below was paid for.
+Every Codex call on a machine with a native Linux CLI goes through `providers/chatgpt/bin/gpt_door.py`: `ask` (a question),
+`image` (make or change a picture) and `agent` (an agent run in a folder). Page:
+`design/specs/2026-11-23-one-codex-door/boundary.md`. One sign-in folder (`$CODEX_HOME`, else `~/.codex`) serves all of it,
+at the same time. The Windows `codex.exe` route is retired: a call to it is refused by name and logged as
+`WINDOWS_RETIRED`. A Mac with only the container uses `consult.py` (`codex/README.md`).
 
-The lessons that are not WSL-specific (effort, size, parallelism, grading) apply to every transport.
-
-## The call
-
-```
-codex.exe exec --sandbox read-only --skip-git-repo-check -o <WIN path>\answer.md \
-  -c model_reasoning_effort="high" -m gpt-6.1-sol -
+```bash
+python3 ~/dev/Dispatch/providers/chatgpt/bin/gpt_door.py ask "Review this change" -f path/to/file.py
+python3 ~/dev/Dispatch/providers/chatgpt/bin/gpt_door.py image "a brass bolt on a transparent background" --out bolt.png
+python3 ~/dev/Dispatch/providers/chatgpt/bin/gpt_door.py agent --cwd DIR --task-file brief.md --result result.md
 ```
 
-- **Prompt on stdin (`-`).** That avoids the Windows command-line length limit entirely. If you pass
-  the prompt as an argument instead, close stdin.
-- **`--sandbox read-only`.** A consult reads; it never edits.
-- **`-o` takes a Windows path.** Convert with `wslpath -w`, or the equivalent helper.
-- **Model `gpt-6.1-sol`, effort `high` as the floor.** Consults want deep reasoning, so low effort is not used. `gpt-6.1-sol` was measured
-  answering (not refused). Image generation is a separate path with its own default
-  model (`gpt-5.5` at the time), so do not let a consult default leak into it, or the reverse.
-
-## WSL path traps (measured 2026-10-02)
-
-- **An ext4 (`\\wsl.localhost\...`) cwd breaks codex's sandbox helper** (`orchestrator_helper_launch_failed`).
-  Stage each job in a directory on a Windows drive and run with that as the cwd. A suitable path is
-  `<scratch drive>\codex\consult-<timestamp>-<pid>\`.
-- **Reading a `\\wsl.localhost` path from a Windows cwd hangs**, and even Windows-drive reads through
-  the sandbox are flaky. **So inline every input into the prompt.** Do not ask codex to open files.
-- **Inline format that works:** the question, then the line *"The files below are inlined in full; do
-  not try to open them from disk."*, then each file between `===== FILE: <repo-relative path> =====` and
-  `===== END FILE: <path> =====`. Repo-relative names let the answer cite `file:line` you can check.
-- **Encoding.** Through Windows PowerShell's codepage, codex reads `°` and `§` as mojibake. Pass the
-  prompt as UTF-8 bytes on stdin, and either say "read as UTF-8" or keep the prompt ASCII.
+- **Inline every input into a question** (`-f`), between `===== FILE: <name> =====` markers; the door does it. Names
+  relative to the repo let the answer cite `file:line` you can check.
+- **Model `gpt-6.1-sol`, effort `high` by default** for a question; a picture has its own default model.
 
 ## Size, time, and parallelism
 
@@ -57,11 +38,8 @@ codex.exe exec --sandbox read-only --skip-git-repo-check -o <WIN path>\answer.md
 ## Failure modes that look like answers
 
 - **Expired ChatGPT auth** prints a plausible session header, then repeated 401 refresh-token errors,
-  then exits 1. Grade the answer body, never the header or the exit code. Re-login is the user's
-  interactive act, so ask the user.
-- **Strange failures after a Codex app update** (a "module could not be found" dialog, UAC prompts)
-  have cleared only after killing stale pre-update `codex.exe` / `codex-code-mode-host.exe` processes.
-  Check `tasklist.exe | grep -i codex` before anything else.
+  then exits 1. Grade the answer body, never the header or the exit code. Re-login is the agent's
+  act: `gpt_door.py renew`, finish the page in the user's signed-in Chrome (SKILL.md, Sign-in).
 - **An empty or missing `answer.md`** means the consult failed. Keep the job dir and read the tail of
   codex's log; do not retry blind.
 

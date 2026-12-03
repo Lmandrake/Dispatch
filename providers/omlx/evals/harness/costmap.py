@@ -5,13 +5,18 @@ generators once re-globbed `evals/results` themselves, so a change of scoring
 basis never reached them and regenerating produced byte-identical files while the
 routing table moved. Anything that wants these coordinates imports from here.
 
-THE FOUR ACCESS GROUPS, and where each comes from:
+THE ACCESS GROUPS, and where each comes from:
 
   gateway  ONLY a managed enterprise gateway (configured, not named here).
            Confirmed by asking the gateway's /v1/models rather than trusting
            `routing/roster.json`, which can be stale about ids.
   both     on the gateway AND on a paid outside account.
   outside  a paid outside account only.
+  onprem   an on-prem shared model service we do not own and are not billed for.
+           Reachable, and its OWN proposition rather than a variant of the others:
+           nobody can buy it, nothing meters it, and sensitive material may go
+           to it. Its x axis is the honest problem -- see
+           `ONPREM_BILLED_USD_PER_TASK`.
   local    the oMLX fleet, scored in the mode we actually route (`nothink` ->
            AA's "Non-reasoning" row), the same discipline `ALIASES` in `refer.py`
            carries a correction note about.
@@ -55,6 +60,9 @@ WHAT IS HONESTLY WEAK HERE, stated rather than buried:
     understates. `PREFILL_MULTIPLIER` carries that as a band, not a point.
   * Nova's cost is inferred from published price times a tokens-per-task ratio
     whose spread across comparable models is wide. The band shows it.
+  * An ONPREM model's cost per task is NOT COMPUTABLE from anything here, and the
+    code says so rather than picking a number. `ONPREM_BILLED_USD_PER_TASK` carries
+    the whole argument; `Point.x_unpriced` is the flag a renderer must honour.
 
 Every one of those produces a RANGE, and the renderer draws the range. A point
 estimate would be the lie.
@@ -84,9 +92,10 @@ AA_ESTIMATED = "aa_estimated"
 OUR_ESTIMATE = "our_estimate"
 TIERS = (MEASURED, AA_ESTIMATED, OUR_ESTIMATE)
 
-#: Four access groups, not three. BOTH exists because a model reachable through the
+#: The four PAID-OR-OURS routes. BOTH exists because a model reachable through the
 #: gateway AND through an outside account is a materially different proposition
-#: from one locked to either side. Collapsing it into GATEWAY hid that.
+#: from one locked to either side. Collapsing it into GATEWAY hid that. The same
+#: argument later added ONPREM below, for the same reason and not by analogy.
 GATEWAY, BOTH, OUTSIDE, LOCAL = "gateway", "both", "outside", "local"
 #: Open weights we could install but have not. Drawn distinctly because their
 #: cost AND speed are estimates, never measurements.
@@ -95,8 +104,16 @@ LOCAL_CANDIDATE = "local_candidate"
 #: arrival is visible, and kept OUT of every "reachable" count and every buyable comparison
 #: until it is actually served.
 ONPREM_SOON = "onprem_soon"
-GROUPS = (GATEWAY, BOTH, OUTSIDE, LOCAL, LOCAL_CANDIDATE, ONPREM_SOON)
-#: Groups drawn but not yet reachable.
+#: SERVED on an on-prem shared model service: reachable now, free at the point of use,
+#: and not a thing anyone can buy. Its own group rather than a seat in GATEWAY, because
+#: every property the chart reasons about differs -- there is no price, no vendor to bill,
+#: no SLA, and sensitive material is permitted here and nowhere else on this chart.
+#:
+#: 🔴 Membership is a claim that the SERVICE'S OWN MODEL LIST carries the row, verified by
+#: a live call, never by an announcement. `ONPREM_SOON` is where an announcement waits.
+ONPREM = "onprem"
+GROUPS = (GATEWAY, BOTH, OUTSIDE, LOCAL, LOCAL_CANDIDATE, ONPREM, ONPREM_SOON)
+#: Groups drawn but not yet reachable. ONPREM is deliberately NOT here: it is served.
 NOT_YET = (ONPREM_SOON,)
 
 # --------------------------------------------------------- local cost model --
@@ -199,6 +216,35 @@ def _local_cost_usd(output_tokens: float, tok_per_s: float
     return lo, (lo * hi) ** 0.5, hi          # geometric mid: the axis is log
 
 
+# ------------------------------------------------------- on-prem: no x exists --
+
+#: What we are BILLED for one task on the on-prem service, in USD. Zero, and that is a
+#: reading of our invoice, not an estimate of what the task costs the world.
+#:
+#: 🔴 THIS IS THE ONE AXIS THIS MODULE CANNOT COMPUTE, AND IT SAYS SO INSTEAD OF
+#: GUESSING. The LOCAL model gets a real number because every term is ours to know: we
+#: bought the machine, we know its price, its life and roughly its duty cycle, and the
+#: assumptions are stated where they can be argued with (`MACHINE_USD_PER_HOUR`). None
+#: of that holds here:
+#:   * the hardware is shared and we did not buy it, at a price nobody here knows;
+#:   * its life and replacement plan are the operator's, not ours;
+#:   * the duty cycle -- the single most load-bearing term in the local model, worth 3x
+#:     either way -- would have to be OUR share of a multi-tenant shared cluster,
+#:     which is not merely unmeasured but unmeasurABLE from this side of the API;
+#:   * AA's blended price for these weights prices somebody ELSE's hosting of them. On
+#:     Inkling 2 Small that is $0.475/Mtok, which would plant a confident dot at about
+#:     $1.18/task -- a figure for a service we are not using and are not charged by.
+#: Multiplying three unknowns and plotting the product is exactly the defect that made
+#: local look 4-6x too cheap, and that one at least had a measured machine price in it.
+#:
+#: So the point sits at the billed figure (0) and carries `x_unpriced`, which every
+#: consumer must honour: it is EXCLUDED from the buyable comparison and from every
+#: cheapest/dearest statistic, and the renderer draws it as unpriced rather than as the
+#: cheapest thing on the chart. A dot at zero with no flag would be the lie -- it would
+#: win the Pareto frontier outright on an axis it never entered.
+ONPREM_BILLED_USD_PER_TASK = 0.0
+
+
 # ------------------------------------------------------------------ the fleet --
 
 #: (our label, AA row name, precision) for the local fleet. The AA name is the
@@ -215,28 +261,23 @@ def _local_cost_usd(output_tokens: float, tok_per_s: float
 #: deleting a measured model on the strength of an estimate inverts the evidence
 #: hierarchy this whole module is built on.
 #: ✅ THIS LIST IS THE WHOLE INSTALLED FLEET, matching oMLX's own
-#: `/v1/models`. It was once one shorter until GLM-4.7-Flash-8bit
-#: was admitted; keep it reconciled against the server rather than against memory,
+#: `/v1/models`. Keep it reconciled against the server rather than against memory,
 #: because the HuggingFace cache keeps 4 KB directory husks after a deletion and they
 #: read exactly like installs.
 #:
-#: GLM was first excluded for having only an estimated AA index, then admitted:
-#: estimated values may be plotted if marked as estimates.
-#: The old reasoning was that `tier` would misreport — but it does not, because
-#: `load_fleet` already reads AA's own `intelligenceIndexIsEstimated` and tiers the
-#: point `AA_ESTIMATED`, which the chart draws as a distinct mark and names "their
-#: estimate" in its provenance legend. The honest treatment of an estimate was always
-#: to MARK it, not to delete the model; exclusion silently cost the chart the
-#: second-fastest thing we own. `test_no_estimate_is_presented_as_a_measurement` still
-#: holds and is what makes admitting it safe: it forbids an estimated index being
-#: tiered MEASURED, which is a different claim from forbidding it on the chart at all.
-#:
 #: Removed from the local install, both justified on SCORE: `Qwen3.6-27B-8bit` (Qwen3.8
 #: dominates it at every matched effort — 20.2 vs 19.8 non-reasoning, 26.2–33.7 vs 21.4
-#: reasoning) and `gemma-4-31b-it-8bit` (lowest index AND slowest). Two
-#: further removals were PROPOSED and rejected because their reasons were
-#: not score: "declutter" for GLM-4.7-Flash and "safety-stripped" for the abliterated
-#: 4-bit copy. Both are kept on the chart.
+#: reasoning) and `gemma-4-31b-it-8bit` (lowest index AND slowest).
+#:
+#: RETIRED 2026-11-09 (DISPATCH_RETIRE_LOCAL_MODELS_DISK_NEVER_THE_SCARCE_THING):
+#: `GLM-4.7-Flash-8bit` -- both instruments agreed it is unusable for the Granite span
+#: jobs (55%/14%/14%), 25% on span drafting (below chance). Weights deleted from disk,
+#: no longer in `/v1/models`. Its entry here was briefly admitted on the rule that an
+#: estimated AA index may be charted (see git history if that reasoning is needed
+#: again), but the model itself is gone now, which is a different and stronger reason
+#: to drop it. Same retirement covered `Qwen3.5-122B-A10B-4bit`, which was never in
+#: this list (it was only ever a `refer`/throughput-adjacent reference, not installed
+#: via LOCAL_FLEET).
 #:
 #: An entry here REQUIRES a measured `warm_tok_per_s` in `routing/throughput.json` or
 #: `local_cost_usd` raises. That guard caught K2 Horizon being added before it was
@@ -264,14 +305,6 @@ LOCAL_FLEET = (
     # MLX build exists at any quantisation, only GGUF. A format gate the cost model
     # cannot see, so it will keep reappearing as the top candidate.
     ("K2-Horizon-MoVA-36B-A4B-8bit", "K2 Horizon MoVA 36B A4B", "8bit"),
-    # Admitted on the rule that estimated values may be
-    # charted. AA flags its index estimated, so `load_fleet` tiers this point
-    # AA_ESTIMATED and the chart marks it "their estimate" rather than drawing it as a
-    # measurement. At 58.2 tok/s measured it is the second-fastest model in the fleet,
-    # behind Qwen3.5-9B's 78.8 and nearly 4x Qwen3.8-27B's 15.3 — which is why its
-    # absence mattered: on cost-and-intelligence axes a model whose case is SPEED
-    # looks dominated, and that is the two-axis trap recorded in this repo's CLAUDE.md.
-    ("GLM-4.7-Flash-8bit", "GLM-4.7-Flash (Non-reasoning)", "8bit"),
 )
 
 # ------------------------------------------------- what we could install locally --
@@ -511,6 +544,29 @@ BOTH_FLEET: tuple[tuple[str, str | None], ...] = ()
 OUTSIDE_FLEET = (
     ("Claude Opus 5.5", "Claude Opus 5.5 (Max, Default Fallback)"),
     ("Claude Sonnet 5.5", "Claude Sonnet 5.5 (Max, Default Fallback)"),
+    # 🔴 SEATED 2026-11-18, and the version matters more here than anywhere else on this
+    # chart. Fable 5.2 Max is index 64.56 at v5.0.1 -- the HIGHEST measured score in this
+    # corpus, above Gemini 4 Carbon High (60.03) and our own Opus 5.5 Max (59.11) -- and
+    # the owner's ladder gives it the orchestrator seat and whole-deliverable work. While
+    # only 5.1 was seated, FOUR of the seven "frontier we cannot reach" crosses were Fable
+    # 5.2 rows: a chart whose question is "what can we reach" was answering it with a
+    # version we had stopped reaching, and naming the replacement as a gap.
+    # `tests/test_aa_index_version.py` pins both halves of that.
+    #
+    # 5.1 STAYS, and that is a deliberate difference from StayCurrent's field chart, which
+    # draws one point per version on a trajectory. This chart answers "what can we reach",
+    # and both versions are reachable: 5.1 is still served and its effort ladder is still
+    # a purchasing option (Xhigh at $10.85 for 50.02). A reachable model we choose not to
+    # route belongs here -- that rule is stated above this tuple and 5.1 is now the case
+    # it was written for. If 5.1 is ever withdrawn, drop the row then, for that reason.
+    #
+    # Max on BOTH, per the file's "flagship = the highest-effort variant AA publishes"
+    # convention, even though 5.2 Max at $26.54/task is 2.6x Opus 5.5 Max ($10.04) and
+    # more than doubles the x domain (to $27.07 from $13.25). The alternative -- seating
+    # Xhigh because it is cheaper -- would make this the one row on the chart whose effort
+    # was picked to flatter the axis, and the effort ladder already draws every cheaper
+    # rung. The cost is measured and visible below in the chart's own margin comment.
+    ("Claude Fable 5.2", "Claude Fable 5.2 (Max, Default Fallback)"),
     ("Claude Fable 5.1", "Claude Fable 5.1 (Max, Default Fallback)"),
     ("Claude 4.5 Haiku", "Claude 4.5 Haiku (Reasoning)"),
     # OpenAI models are NOT hand-listed -- see `gpt_fleet`. Hand-listing them
@@ -519,9 +575,46 @@ OUTSIDE_FLEET = (
 )
 
 
-#: Announced, not yet served. Move a row to GATEWAY_FLEET when
-#: the server's model list actually carries it. Muse Spark Open is Meta's open-weight
-#: 816B-A42B; AA ran it at xhigh only.
+#: SERVED on the on-prem shared service, verified by a live call rather than by an
+#: announcement: `inkling2-small:128k` answered from this machine on 2026-11-17
+#: (`finish_reason: stop`, fingerprint `vllm-...-tp8`) [measured].
+#:
+#: `Inkling 2 Small` is Thinking Machines' 594B-A17B, AA index 30.63 at `indexVersion`
+#: v5.0.1. 🔴 Not `Inkling` (12.48) and not `Inkling Small` (12.91): those are different,
+#: much weaker models, and the 12.91 row is the one the service trialled earlier. Three AA rows whose names differ by one word is exactly how a chart ends up
+#: plotting the wrong model's score.
+#:
+#: WHY THIS IS A STANDING SEAT and not a time-boxed one (owner's ruling, 2026-11-17):
+#: the first residency is time-limited. The ticket argued that a standing "reachable" seat
+#: would therefore be true now and false later. The owner overruled it: Inkling 2 Small is a
+#: PERMANENT member of the on-prem fleet, so it is seated permanently and a lapse in
+#: service is an outage to be reported, not a reason to withdraw the row. Nothing here
+#: encodes the demo window; a private research folder holds it.
+#:
+#: 🔴 The same weights are ALSO free on OpenRouter (`thinkingmachines/inkling-2-small:free`,
+#: 1M context, measured 2026-11-10, `providers/openrouter/README.md`). That is NOT this
+#: point and must never be folded into it: different exposure (public data only, external
+#: network) and different context. It is deliberately NOT drawn -- a second dot at the
+#: same (x=unpriced, y=30.63) coordinates would be two marks the reader cannot tell apart
+#: carrying a distinction that lives entirely in the tooltip. If it is ever wanted, it
+#: needs its own group, because `BOTH` means gateway-and-outside.
+ONPREM_FLEET: tuple[tuple[str, str | None], ...] = (
+    ("Inkling 2 Small", "Inkling 2 Small"),
+)
+
+
+#: Announced, not yet served. Move a row to ONPREM_FLEET when the service's own model
+#: list actually carries it AND a call has been answered. Muse Spark Open is Meta's
+#: open-weight 816B-A42B; AA ran it at xhigh only. Kept alive as a group on purpose:
+#: Inkling graduating out of it does not make "announced but not served" an empty idea.
+#:
+#: 🔴 `laguna-s`, a model that shares the same service, CANNOT be drawn on either on-prem
+#: group. Poolside's 118B is absent from all AA records and every leaderboard in
+#: `references/`, and `tests/test_refer.py::test_laguna_is_deliberately_not_aliased` pins
+#: that absence on purpose: an alias would be a guess dressed as a lookup. A chart that
+#: showed Inkling beside a *guessed* Laguna dot would be worse than one that shows
+#: Inkling alone. (As of 2026-11-17 Laguna and gemma4 are not served at all -- the demo
+#: took their GPUs -- which is a second, independent reason.)
 ONPREM_SOON_FLEET: tuple[tuple[str, str | None], ...] = (
     ("Muse Spark Open", "Muse Spark Open (Xhigh)"),
 )
@@ -630,6 +723,17 @@ class Point:
     #: speed are ours -- this says the Y VALUE is AA's extrapolation. It exists so the
     #: Pareto filter can refuse to let an estimate delete a measurement.
     index_estimated: bool = False
+    #: AA's Intelligence Index generation this y was scored under (`indexVersion` on
+    #: the row). "" when the Point is not built from a row. A v4 score and a v5 score
+    #: are different measurements, so a renderer must not draw them as one scale.
+    index_version: str = ""
+    #: True when `x` is NOT a cost-to-solve-one-task at all and no honest one exists.
+    #: An on-prem model is free at the point of use and its true cost is somebody
+    #: else's capital spend on shared hardware, so `x` holds what we are BILLED (0).
+    #: A consumer must exclude such a point from the buyable comparison and from every
+    #: cheapest/dearest figure, and a renderer must draw it as unpriced -- left at zero
+    #: unflagged it wins the cost axis outright without ever entering it.
+    x_unpriced: bool = False
 
     @property
     def has_secs(self) -> bool:
@@ -647,6 +751,28 @@ class Point:
     @property
     def has_y_range(self) -> bool:
         return self.y_hi > self.y_lo + 1e-9
+
+
+def _ver(rec: dict) -> str:
+    """The index generation a row's score belongs to; "unknown" when unstamped."""
+    return str(rec.get("indexVersion") or "unknown")
+
+
+def current_index_version(pts: Iterable[Point]) -> str | None:
+    """The newest stamped generation among `pts` (None when nothing is stamped).
+
+    Compared as numeric tuples so v5.0.1 beats v4.3.2 and v10 beats v5.
+    """
+    def key(v: str):
+        return tuple(int(n) for n in re.findall(r"\d+", v))
+    vers = {p.index_version for p in pts
+            if p.index_version and re.search(r"\d", p.index_version)}
+    return max(vers, key=key) if vers else None
+
+
+def off_generation(p: Point, current: str | None) -> bool:
+    """True when `p`'s y is not on the current index generation (incl. \"unknown\"; a derived point with no row is not)."""
+    return bool(current and p.index_version and p.index_version != current)
 
 
 def corpus_date() -> str:
@@ -696,7 +822,7 @@ def load_published(models: dict | None = None) -> list[Point]:
         out.append(Point(label=name, group="published", tier=MEASURED,
                          x=c, y=y, x_lo=c, x_hi=c, y_lo=y, y_hi=y,
                          basis="AA measured", aa_name=name,
-                         secs=t, secs_lo=t, secs_hi=t))
+                         secs=t, secs_lo=t, secs_hi=t, index_version=_ver(rec)))
     if not out:
         raise ValueError(
             "no published model carries both a measured index and a cost; the "
@@ -835,7 +961,7 @@ def load_fleet(models: dict | None = None, arena: dict | None = None,
                 pts.append(Point(label=label, group=group, tier=MEASURED,
                                  x=cost, y=y, x_lo=cost, x_hi=cost,
                                  y_lo=y, y_hi=y, basis="AA measured both axes",
-                                 aa_name=aa_name,
+                                 aa_name=aa_name, index_version=_ver(rec),
                                  secs=t, secs_lo=t, secs_hi=t))
                 continue
             # AA prices it but never ran it: derive cost, keep its own y flag.
@@ -853,7 +979,44 @@ def load_fleet(models: dict | None = None, arena: dict | None = None,
                        f"= published ${price:.3f}/Mtok x the tokens-per-task "
                        "ratio of comparable non-reasoning models"),
                 aa_name=aa_name, secs=_secs(rec), secs_lo=_secs(rec),
-                secs_hi=_secs(rec)))
+                secs_hi=_secs(rec), index_version=_ver(rec)))
+
+    # --- on-prem: y from AA, and NO x, because none of ours exists (see
+    # `ONPREM_BILLED_USD_PER_TASK`). Handled apart from the loop above on purpose:
+    # that loop reads AA's `costPerTask`, which for these weights is a third party's
+    # hosted price and has nothing to do with the service we actually call.
+    for label, aa_name in ONPREM_FLEET:
+        rec = models.get(aa_name)
+        if rec is None:
+            raise KeyError(
+                f"{label!r} expects AA row {aa_name!r}, which is not in the corpus. "
+                "Either AA renamed it or the fleet spec is stale -- do not silently "
+                "drop a model we can reach.")
+        y = float(rec["intelligenceIndex"])
+        x = ONPREM_BILLED_USD_PER_TASK
+        pts.append(Point(
+            label=label, group=ONPREM,
+            # MEASURED is about the y axis only (see the `Point` docstring), and AA ran
+            # this row. The x axis is not an estimate of ours either -- it is a refusal,
+            # which `x_unpriced` carries and no tier value could.
+            tier=MEASURED if not rec.get("intelligenceIndexIsEstimated")
+            else AA_ESTIMATED,
+            x=x, y=y, x_lo=x, x_hi=x, y_lo=y, y_hi=y,
+            basis=("served free on an on-prem shared service, so WE are billed $0 and "
+                   "the real cost is the operator's capital spend on shared hardware -- "
+                   "unknown and not estimable from here, so this point carries NO cost "
+                   "position and is excluded from every price comparison. Index is AA's "
+                   "own, on third-party hosting of the same weights"),
+            aa_name=aa_name, index_version=_ver(rec),
+            # NO SECONDS, deliberately, though AA publishes one for this row.
+            # A gateway row's AA time is a measurement of the same API we call; this
+            # row's is a measurement of somebody else's hosting of these weights on
+            # somebody else's hardware, and our own latency on the on-prem service is
+            # unmeasured. `project_to_time` already drops a point with no time and the
+            # time chart says out loud how many of ours are absent, so the honest
+            # thing needs no new mechanism -- just the refusal to borrow a number.
+            secs=None,
+            x_unpriced=True))
 
     pts.append(_estimate_sonnet_45(models, arena))
 
@@ -887,7 +1050,7 @@ def load_fleet(models: dict | None = None, arena: dict | None = None,
                    + (f". {precision}: index shown with a {cut:.0%} haircut"
                       if cut else f". {precision}: no haircut recorded")),
             aa_name=aa_name, y_haircut=y_cut,
-            secs=tmid, secs_lo=tlo, secs_hi=thi))
+            secs=tmid, secs_lo=tlo, secs_hi=thi, index_version=_ver(rec)))
 
     return pts
 
@@ -952,7 +1115,7 @@ def load_ladders(fleet: Iterable[Point], models: dict | None = None
                 label=name, group=p.group, tier=MEASURED,
                 x=c, y=y, x_lo=c, x_hi=c, y_lo=y, y_hi=y,
                 basis="same model, different effort setting", aa_name=name,
-                secs=t, secs_lo=t, secs_hi=t)))
+                secs=t, secs_lo=t, secs_hi=t, index_version=_ver(rec))))
         if len(rungs) > 1:
             # Ordered by EFFORT, not by cost: effort is the thing being varied, and
             # cost is merely its consequence.
@@ -1029,8 +1192,15 @@ def pareto(pts: Iterable[Point]) -> list[Point]:
 
     Lives here rather than in the renderer so it is testable and so the chart and
     any prose about the chart cannot compute it two different ways.
+
+    🔴 UNPRICED points are dropped before the comparison, not ranked in it. A point
+    whose x is "we are billed nothing" sits at 0.0 and would dominate the entire
+    frontier -- winning a cost comparison it never entered, and taking the dominating
+    rival off the frontier with it. Today's only caller passes the published cloud,
+    which has no unpriced rows; this is here so that passing the fleet cannot quietly
+    produce a wrong frontier later.
     """
-    pts = list(pts)
+    pts = [p for p in pts if not p.x_unpriced]
     out = [p for p in pts
            if not any(q.x < p.x * 0.999 and q.y > p.y + 1e-9 for q in pts)]
     return sorted(out, key=lambda p: p.x)
@@ -1068,7 +1238,12 @@ def fleet_summary(pts: Iterable[Point]) -> dict:
     n_reachable = sum(1 for p in pts if p.group not in NOT_YET)
     by_group = {g: [p for p in pts if p.group == g] for g in GROUPS}
     by_tier = {t: [p for p in pts if p.tier == t] for t in TIERS}
-    paid = [p for p in pts if p.group in (GATEWAY, OUTSIDE)]
+    # `paid` has never included ONPREM, and must not start: an unpriced point would
+    # make `cheapest_paid` $0.00 and a caption would then say the cheapest thing we can
+    # pay for is free. Every cost figure below reads this list, which is the one place
+    # the exclusion has to hold.
+    paid = [p for p in pts
+            if p.group in (GATEWAY, OUTSIDE) and not p.x_unpriced]
     local = by_group[LOCAL]
     # Separated on purpose. `cheapest_paid` currently lands on Nova Micro at a
     # price AA never billed -- a DERIVED figure with a 7x band. A caption saying
@@ -1080,6 +1255,9 @@ def fleet_summary(pts: Iterable[Point]) -> dict:
         "n_by_group": {g: len(v) for g, v in by_group.items()},
         "n_by_tier": {t: len(v) for t, v in by_tier.items()},
         "n_haircut_pairs": sum(1 for p in pts if p.y_haircut is not None),
+        #: Points with no honest cost position at all. A caption must be able to say
+        #: how many marks on a cost chart are not on the cost axis.
+        "n_unpriced": sum(1 for p in pts if p.x_unpriced),
         "cheapest_paid": min((p.x for p in paid), default=None),
         "cheapest_paid_measured": min((p.x for p in paid_measured), default=None),
         "cheapest_paid_measured_label": min(

@@ -43,6 +43,16 @@
    ],
    "fp_per_run": 1.12,
    "claude_eff_tokens_k": 63.0
+  },
+  "Xg": {
+   "route": "gemini",
+   "recall": 0.57,
+   "recall_ci95": [
+    0.43,
+    0.7
+   ],
+   "fp_per_run": 1.1,
+   "claude_eff_tokens_k": 27.5
   }
  },
  "paired": {
@@ -50,6 +60,13 @@
   "ci90": [
    -0.03,
    0.08
+  ]
+ },
+ "paired_gemini": {
+  "gemini_minus_opus2_recall": 0.07,
+  "ci90": [
+   0.01,
+   0.13
   ]
  }
 }

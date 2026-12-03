@@ -109,6 +109,7 @@ From `docs/typesafe_snapshot`, TypeSafe's `jev-1.13` jaggedness page:
   choice can disagree. Never build a consistency check that assumes they agree.
 - **Indirection costs accuracy.** A property of a property, or a double negative, reads
   worse than a direct question.
+**The pinned TypeSafe snapshot (`docs/typesafe_snapshot`, `jev-1.13`) is stale: it says Jev is text-only.** The live docs (llms-full.txt) show Jev 1.14 with PNG/JPEG image input (1.13 and 1.14, header `TypeSafe-Danger-Zone-Images: true`, prototype grade), a Box question type, and a 262k long-context header. The consultjev client has no image support. Re-pin the snapshot before designing anything that relies on what Jev cannot do.
 
 ## How to call it
 

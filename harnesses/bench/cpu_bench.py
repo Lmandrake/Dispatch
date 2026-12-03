@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Local-CPU benchmark: Claude Code CLI vs Pi vs OMP on the same GenAI route and model.
 
-    python3 bench/cpu_bench.py --out results/<run>/ [--plan pilot] [--model-alias haiku]
+    python3 bench/cpu_bench.py --out results/<run>/ [--plan pilot] [--model-alias sonnet]
 
 Every run is one JSON line in <out>/runs.jsonl. Per run we record:
   rusage_cpu_s   user+sys CPU of the harness process and every descendant it reaped (wait4)
@@ -384,7 +384,7 @@ def main():
     ap.add_argument("--configs", default="claude:full", help="cells plan: harness:profile,...")
     ap.add_argument("--label", default="")
     ap.add_argument("--reps", type=int, default=3)
-    ap.add_argument("--model-alias", default="haiku")
+    ap.add_argument("--model-alias", default="sonnet")  # Haiku banned fleet-wide 2026-10-31; the 2026-10-23 pilot ran on haiku (meta.json)
     ap.add_argument("--idle-settle", type=float, default=20)
     ap.add_argument("--idle-window", type=float, default=45)
     ap.add_argument("--prompt-window", type=float, default=40)

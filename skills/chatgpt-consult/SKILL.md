@@ -1,7 +1,7 @@
 ---
 name: chatgpt-consult
 description: >-
-  Consult ChatGPT (GPT via Codex CLI: a web-enabled container on Mac, native codex.exe on Windows/WSL) as an independent second model for adversarial code review, design hardening, stuck-bug escalation and open-web research. Use proactively: whenever measurement or evidence machinery changes (scorer, test oracle, harness, acceptance criterion) at any size; on parsers, filters, regexes, dedup, schemas, migrations, caching or auth; on a decision-bearing design change; after two distinct bug hypotheses are falsified; before telling the user something is impossible; whenever bespoke tooling reports a universal or negative result ("0 spurious", "nothing lost", "100% passed"); and for wide, judgment-heavy web or literature surveys, where it beats Fetcher. Also when the user says "ask ChatGPT", "ask GPT", "second opinion" or "what does GPT think".
+  Consult ChatGPT (GPT via Codex CLI: a web-enabled container on Mac, the native Linux codex through Dispatch's one door on Archmagi/WSL2) as an independent second model for adversarial code review, design hardening, stuck-bug escalation and open-web research. Use proactively: whenever measurement or evidence machinery changes (scorer, test oracle, harness, acceptance criterion) at any size; on parsers, filters, regexes, dedup, schemas, migrations, caching or auth; on a decision-bearing design change; after two distinct bug hypotheses are falsified; before telling the user something is impossible; whenever bespoke tooling reports a universal or negative result ("0 spurious", "nothing lost", "100% passed"); and for wide, judgment-heavy web or literature surveys, where it beats Fetcher. Also when the user says "ask ChatGPT", "ask GPT", "second opinion" or "what does GPT think".
 ---
 
 # Consulting ChatGPT as a second model
@@ -99,7 +99,10 @@ critique, claims re-measured); the study behind both is closed; see
 `docs/MEASURED_RESULTS.md`.
 
 
-## Default transport: Codex CLI in a container (since 2026-10-07)
+**A third reviewer, or a GPT-vs-Gemini comparison:** `~/dev/Dispatch/skills/consult-gemini/SKILL.md`
+(same guards and ledger schema; `consult_gemini.py --compare-gpt` sends one packet to both).
+
+## Default transport: Codex CLI (container on Mac; native Linux CLI on WSL)
 
 `consult.py --transport codex [--model M]` sends the same guarded consult (enrollment, secret scan,
 idempotence, `--believe`, transcript, ledger with `transport: codex`) through Codex CLI inside a
@@ -107,10 +110,69 @@ Colima container instead of Chrome: ephemeral, no repo mount, attachments inline
 hashed packet. **Default since 2026-10-07 (standing ruling)**; model gpt-6.1-sol, high effort. `--transport chrome` only when explicitly needed (it raises Allow sheets). No automatic fallback either way. **Research consults (`--kind literature_review` / `--trigger research_needed`) default to the codex RESEARCH profile** (standing ruling 2026-10-07): a separate login in its own credential home, live web search, ledger `codex_profile: research`. Its risk, stated plainly: web search needs Codex's code mode, which also gives the model code execution and file patching inside the container, and there is NO egress restriction (user's choice). The blast radius is the research login plus whatever the prompt itself contains; repos are never mounted and the review login is never mounted. So put nothing in a research prompt you would not post to the open web. No research login -> exit 20 with the login command, never Chrome. Failures exit 20 auth / 21 allowance /
 22 transport / 23 deadline and never fall back to Chrome. Details: `providers/chatgpt/codex/README.md`.
 
-**On Windows/WSL there is no Colima container:** call the native `codex.exe exec` instead, and read
-`providers/chatgpt/references/windows-wsl-codex.md` first. It covers path traps, inlining, the ~700k-char silent-truncation
-limit, crossed answers from parallel runs, timeouts, auth failures that look like answers, and how to
-grade what comes back. Those last lessons apply on every transport.
+**On Archmagi/WSL2 the Linux Codex CLI is the only route** (`~/.local/bin/codex`, sign-in in `$CODEX_HOME`, else
+`~/.codex`). It reads Linux paths and runs bash/python/git directly in ext4 clones. The Windows `codex.exe` route is
+retired: a call to it is refused by name and logged as `WINDOWS_RETIRED`. For RimMandrake's ConsultGPT tool, run
+from your own clone:
+
+```bash
+python3 src/RimMandrake/Utils/gpt_consult.py "Review this plan" -f design/plan.md
+```
+
+`--lockdown` gives a question no tools and no web. `--codex-home DIR` (on the door: `--home DIR`) names a folder that
+already holds its own sign-in; nothing here needs one.
+
+## Sign-in, and what the agent does itself
+
+Every Codex call on a machine with a native Codex (question, image, agent run) goes through one door,
+`~/dev/Dispatch/providers/chatgpt/bin/gpt_door.py` (page: `design/specs/2026-11-23-one-codex-door/boundary.md`).
+RimMandrake's `gpt_consult.py` is a shim over it, so its CLI and verdict lines are unchanged.
+
+```bash
+python3 ~/dev/Dispatch/providers/chatgpt/bin/gpt_door.py status --probe   # SIGNED_IN + probe=ANSWERED is the only proof
+python3 ~/dev/Dispatch/providers/chatgpt/bin/gpt_door.py renew            # device-code login, page opened in the user's Chrome
+python3 ~/dev/Dispatch/providers/chatgpt/bin/gpt_door.py log -n 20        # the last calls and their outcomes
+```
+
+**A revoked or expired sign-in is yours to renew, not a blocker to report.** The user's browser is
+already signed in to ChatGPT, so a renewal is: run `renew`, finish the opened page in the user's Chrome
+(pick the user's account, type the code, Continue; read the code field back before Continue, because
+simulated typing once dropped a character), then `status --probe`. Only a password, a passkey or a second
+factor is the user's. Never print a token, and never copy an `auth.json` between homes: copies share one
+single-use refresh-token family, and the first copy to refresh revokes the rest.
+
+**A device login for another Windows machine is finished from Archmagi with no CDP and no owner:** run
+`gpt_door.py renew --no-open` over ssh on that machine, open `https://auth.openai.com/codex/device` in his Windows
+Chrome with powershell `Start-Process`, then `system_screenshot.py`, `system_click.py` on the account card, type the
+code with `WScript.Shell` SendKeys one character at a time, read the boxes back on a screenshot, click Continue, Ctrl+W
+the tab (about 2 minutes, measured 2026-11-27)
+(`~/dev/RimMandrake/infrastructure/state/lessons/20261121T114132Z-BENCH-codex-device-sign-auth-openai-com.md`).
+
+**One sign-in serves questions, images and agent runs at once.** Any number of door calls may share the one folder at the
+same time. Before a launch, the door renews a token with less than a day left, under a lock: one process renews (Codex
+itself writes `auth.json`), the others wait and use the new token. So do not make a second folder for a batch, a worker
+or a role, and do not run calls one at a time to protect the sign-in.
+
+The shared folder is measured, and copies of one `auth.json` are what revoke logins: with codex-cli 0.167.0 and
+invented tokens, 6 processes renewing in one home answered 6 of 6, and 6 homes seeded with copies answered 1 of 6
+(2026-11-24); on 2026-11-22, 3 concurrent consults through one Linux `~/.codex` all answered with `auth.json`
+unchanged, and a fresh Windows login did not revoke the Linux one. Codex itself renews only in the last 300 s of a
+10-day token; `codex app-server` account/read with refreshToken:true renews at any time. Two processes refreshing at
+the same instant is unmeasured; `gpt_door` retries AUTH once for it
+(`~/dev/RimMandrake/infrastructure/state/lessons/20261124T090216Z-BENCH-one-codex-home-many-processes.md`,
+`~/dev/RimMandrake/infrastructure/state/lessons/20261123T001927Z-BENCH-one-chatgpt-sign-per-codex-side.md`).
+
+**Replaying kept consult job folders against the call log finds defects a unit test cannot.** On 2026-11-22 a replay
+found 109 Windows-side `gpt_consult` calls (2026-10-30 to 11-03) that exited 0, were logged `answered=False`, and now
+hold a non-empty `answer.md`, and 9 Linux calls killed at their deadline that wrote `answer.md` afterwards (codex
+outlived `subprocess.run`'s kill). The door now re-reads an absent answer for 5 s after exit 0 and kills the whole
+process group on a deadline. Join the replay on the job folder name; `gpt_call_log.read_records()` returns
+`(records, unreadable_count)`, not a list, and iterating that tuple joins nothing
+(`~/dev/RimMandrake/infrastructure/state/lessons/20261123T001927Z-BENCH-replaying-kept-consult-job-folders-against.md`).
+
+A Mac with only the container uses `consult.py`. On WSL or Linux read
+`providers/chatgpt/references/windows-wsl-codex.md` for the door's calls and the shared lessons about inlining,
+truncation, timeouts, auth failures that look like answers, and grading what comes back.
 
 
 > **2026-10-07, standing ruling:** every consult now defaults to the web-enabled research profile — web research is a normal part of a review `--no-web` selects the locked review profile. Consequence: review packets (attached code) now share a container with code mode and open egress, so a hijacked page could send packet contents somewhere other than OpenAI; the OpenAI-only egress rule is the hardening that closes it.
@@ -221,9 +283,17 @@ material is public: on this project a model shown a document id and section numb
 had never been given, and quoted it verbatim from training data. Withholding evidence does not
 withhold it if you have named where to look.
 
+**When GPT writes code or files, give it an exact output contract, and repeat it in every round's brief.** The one
+brief that said "same contract" came back in markdown fences and extracted zero files. An exact-match edit contract
+(each OLD block must occur once, all-or-nothing apply) caught every wrong anchor: check each OLD text matches exactly
+once before writing anything. Print each file's repo path in the packet, and tie every new pure helper's test to the
+caller (measured on two GPT build nights, 2026-11-22 and 2026-11-24).
+
 A worked prompt skeleton lives in `providers/chatgpt/references/prompt-patterns.md`. Read it when composing a review
 request — it carries the section order that has worked, and the specific phrasings that produced
 findings rather than praise.
+- **Ask about the real threat model, not 'can X ever happen'.** Asking whether an isolated role can EVER see something yields a new adversarial route every round and never converges; state the real threat (accidental exposure via ordinary content, error paths, fallbacks) and the review converges (4 NO-GO rounds, then GO).
+- **A prose review that answers ZERO in under 30 s is weak evidence.** One returned zero in 16 s and missed an instruction no field of the consuming program could carry (and its lint refuses). Before treating a role or prose file as clean, check each instruction yourself against what the program can express (its field allow-list and verbs).
 
 ## Mechanics
 
@@ -276,7 +346,8 @@ python3 ~/dev/Dispatch/providers/chatgpt/bin/chatgpt_auth.py --selftest   # 17 c
 python3 ~/dev/Dispatch/providers/chatgpt/bin/chatgpt_auth.py --live       # read the real session; 0 usable, 1 guest, 2 unreadable
 ```
 
-If it really does report guest, signing back in is **the user's hands** — ask the user in words.
+If it really does report guest, sign back in yourself first, in the user's own Chrome: a signed-in
+browser needs only the account choice. A password, passkey or second factor is the user's: then ask in words.
 `--allow-guest` is the deliberate, logged override, and the ledger row carries
 `session_state` either way.
 
@@ -290,7 +361,7 @@ set up or that exactly one of the three was not the agent's to fix:
 | Runtime debug server **bound** — `chrome://inspect/#remote-debugging`, *"Allow remote debugging for this browser instance"* | **The user's.** No `defaults` key; cannot be scripted | `No DevToolsActivePort`; broker `connected: false` |
 | An MCP server declared with **`--autoConnect`** | yours (`--fix`) | `mcp__chrome-mine__*` absent; the only browser MCP launches its **own** throwaway Chrome, signed into nothing, so `list_pages` never finds a ChatGPT tab |
 | Repo **enrolled** | yours (`--fix`) | sends silently fall back to draft |
-| **Signed in** on a paid plan | **The user's.** Needs their credentials | nothing. The consult runs, something weaker answers, and the ledger says it was a review |
+| **Signed in** on a paid plan | **Yours first** (pick the user's account in the user's signed-in Chrome); a password or second factor is the user's | nothing. The consult runs, something weaker answers, and the ledger says it was a review |
 
 ⚠️ **That toggle is PER BROWSER INSTANCE and is stored in no preference file.** It dies with every
 Chrome restart, so *"he turned it on yesterday"* is never a reason to skip the check. And
@@ -356,7 +427,9 @@ click Allow — it had, and the sheet was up. The failure recurs.
   into the browser.
 - One enforcement layer remains besides the rule: `preflight.py` reports whether the background presser is running. (An `arm-allow-presser` PreToolUse hook was retired.)
 - If a sheet is up regardless, **you press it**:
-  `$BROWSER_TOOLS_DIR/allow-remote-debugging.sh 20` — exit 0 pressed, 1 no sheet, 2 stuck.
+  `$BROWSER_TOOLS_DIR/allow-remote-debugging.sh 20` — exit 0 pressed, 1 no sheet, 2 stuck, **3 cannot
+  look** (not Accessibility-trusted, axprobe too old, or an AX scan error). 🔴 3 is NOT "no sheet":
+  reading it that way is the misdiagnosis the note further down this page was written to close.
   Never hand that to the user.
 
 ⚠️ The preflight cheerfully prints *"declared: ['chrome-mine'] — call its tools as
@@ -537,6 +610,69 @@ If a ChatGPT or Codex desktop application is **already installed**, you may use 
 managed machines. The browser route is what the tooling uses. If no such app is present,
 browser access is the only route; check rather than assume, but
 a missing app is a settled question, not a problem to solve.
+- **Background consults need a waiter.** A consult started detached (`nohup ... &`) is invisible to an agent harness: pair each with a run_in_background wait, or the answer sits unread (two sat ~50 min). 🔴 **Wait on the OUTCOME, not on a file.** `consult.py` here has no `--out` at all, and in `gpt_consult.py` the refusal path writes `--out` too — so file existence and non-emptiness both prove nothing (see the three gates below). Wait on `VERDICT=ANSWERED` in the stderr log where the tool emits one, else on the process exiting and then check the three gates. In zsh an unquoted variable holding several `-f path` pairs is ONE word and the wrapper rejects it so the review never runs; build the `-f` arguments explicitly or use an array.
+
+### 🔴 A consult that did not happen must not look like one that found nothing
+
+Owner, 2026-11-17: *"make that outcome intentionally different than no failure somehow... we must not
+suffer such errors."* Five consecutive consults failed that day and four were indistinguishable from
+success. **Never report a review's outcome from an exit status alone**, and never from a file existing.
+
+🔴 **`cmd > log 2>&1; echo "exit=$?"` reports the exit status of the LAST command in the chain, not of
+the consult.** That one shell habit hid every failure below. In a chain, capture the status
+immediately: `cmd > log 2>&1; rc=$?`, and branch on `$rc` — or put the consult's own
+`set -o pipefail` run on its own line.
+
+**Check the ANSWER, not the invocation.** The five measured failure modes, in the order they appeared:
+
+| what happened | what the caller saw |
+|---|---|
+| `EnvError: Cannot find CODEX_HOME` — no native Codex app on a Mac (Codex runs only in the `codex-consult` container) | traceback, **no `--out` file**, shell said exit 0 |
+| `--skip-git-repo-check` missing | `Not inside a trusted directory`, zero-byte output, exit 0 |
+| `--model gpt-5.2-codex` on a ChatGPT-account login | HTTP 400 `model_not_found`, zero-byte output, exit 0 |
+| usage limit reached | the one honest failure — but still zero bytes |
+| packet MOUNTED instead of inlined | **331 bytes of "I'm blocked by the session's tool access... I haven't read them and won't invent findings" — a non-empty file, and a refusal read as a review** |
+
+So three gates, all of them, every time: **(i)** the real exit status, **(ii)** the output is non-empty,
+**(iii)** the output is not a refusal — a review is thousands of characters and has findings in it; a
+few hundred characters saying it could not read the files is a failure wearing an answer's clothes.
+
+**What is implemented, and where** — these differ per route, so check before you rely on one:
+
+| guard | `gpt_consult.py` (RimMandrake) | `consult.py` / `codex_worker.py` (here) |
+|---|---|---|
+| exit code per cause (20 auth · 21 allowance · 22 transport · 23 deadline) | yes | yes, codex path only — **every chrome-path failure and any uncaught exception is exit 1** |
+| a short refusal is not an answer | yes (`MODEL_REFUSED`) | yes (`TRANSPORT_ERROR`, since 2026-11-17) |
+| `VERDICT=<name> exit=<n>` last line of stderr, every path | yes | **no — not implemented here** |
+| no answer is never exit 0 | yes | mostly: an **unenrolled repo** still returns 0 having sent nothing |
+
+So on the Dispatch route, do not infer an outcome from the exit status alone, and do not treat an
+empty capture as "reviewed, nothing to say" — an unenrolled repo looks exactly like that.
+`gpt_consult.py`'s selftest is `src/RimMandrake/Utils/selftest_gpt_consult_verdict.py` (watched
+failing on `48a624d82f`); the refusal classifier's is `ClassifyTests` in
+`providers/chatgpt/tests/test_codex_transport.py` (watched failing before the markers existed).
+
+**Preflight's exit codes: 0 all met · 1 a human must act · 2 an agent can fix · 4 a check could not
+look.** 4 was added 2026-11-17; before that an UNDETERMINED check returned 0, so a debug server
+unbound, no ChatGPT tab or a stopped broker all read as "cleared". **Never gate a consult on `exit
+== 0` alone unless you also accept 4 as a stop.**
+
+**`chatgpt_auth.py --live`: 0 usable · 1 genuinely guest · 2 could not read.** Also fixed
+2026-11-17: `unknown` used to return 1, so an unreadable accounts endpoint told the agent to ask the
+user to sign in on a session that was signed in.
+
+**On a Mac, inline the packet; do not mount it.** `codex exec --sandbox read-only` gives the model no
+filesystem tool, so files under a `-v ...:/work:ro` mount are unreadable to it and it will say so
+politely. Put the documents in the prompt on stdin. The working container line:
+
+```bash
+docker run --rm --user 503:20 -v ~/.codex-container-research:/codex -v /tmp/pkt:/work:ro \
+  -e CODEX_HOME=/codex -w /work -i codex-consult:0.161.0 \
+  exec --sandbox read-only --skip-git-repo-check --model gpt-6.1-sol \
+  -c model_reasoning_effort=high - < prompt_with_documents_inlined.txt
+```
+- **Trim before raising the timeout.** Inlining 6 large files (~150k chars) at default effort timed out at 520 s; 4 files (~90-120k chars) with `--effort medium` answered in 114-142 s. Shrink the inlined set and lower effort first.
+- **Meter GPT from the codex log, not chars/4.** `codex exec` writes the real count as a `tokens used` line followed by the number on the next line (e.g. 6,261 for a 4186-char prompt plus 87-char answer, where chars/4 gives ~1150). chars/4 ran 3-5x low and ignores reasoning tokens and images.
 
 ## Recording what it was worth
 

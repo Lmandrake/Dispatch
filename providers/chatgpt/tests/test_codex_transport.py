@@ -96,6 +96,40 @@ class ClassifyTests(unittest.TestCase):
         r = cw.classify(cw.parse_events(events({"type": "turn.completed"})), 0)
         self.assertNotEqual(r.outcome, cw.COMPLETED)
 
+    def _answered(self, text):
+        return cw.classify(cw.parse_events(events(
+            {"type": "thread.started", "thread_id": "th_r"},
+            {"type": "item.completed", "item": {"id": "i1", "type": "agent_message", "text": text}},
+            {"type": "turn.completed", "usage": {"input_tokens": 10, "output_tokens": 3}})), 0)
+
+    def test_short_refusal_is_not_an_answer(self):
+        """The measured 2026-11-17 failure: 331 bytes of "I cannot read /work", non-empty, recorded
+        as a completed review. Watched failing before REFUSAL_MARKERS existed."""
+        r = self._answered(
+            "I'm blocked by the session's tool access: no filesystem-reading or shell tool is "
+            "available, so I cannot read the four files in `/work`.\n\nPlease attach or paste all "
+            "four documents. I haven't read them and won't invent findings or citations.")
+        self.assertNotEqual(r.outcome, cw.COMPLETED)
+        self.assertEqual(r.outcome, cw.TRANSPORT_ERROR)
+        self.assertIn("refused rather than answered", r.message)
+        self.assertTrue(r.answer, "the refusal text is kept so a human can read what was said")
+
+    def test_long_review_quoting_a_refusal_still_completes(self):
+        """Length is the discriminator: a real review may quote these words while reviewing them."""
+        r = self._answered("## Finding 1\nThe spec claims the agent cannot read the field, and I "
+                           "cannot read it either without the code.\n" + ("Lorem ipsum dolor. " * 200))
+        self.assertEqual(r.outcome, cw.COMPLETED)
+
+    def test_refusal_markers_match_rimmandrake(self):
+        """One list, two routes. gpt_consult.py carries the same markers; a drift here means a
+        refusal is caught on one route and stored as content on the other."""
+        rm = pathlib.Path.home() / "dev" / "RimMandrake" / "src" / "RimMandrake" / "Utils" / "gpt_consult.py"
+        if not rm.is_file():
+            self.skipTest("RimMandrake clone not present on this machine")
+        src = rm.read_text()
+        for m in cw.REFUSAL_MARKERS:
+            self.assertIn(repr(m).strip("'\""), src, "marker %r is missing from gpt_consult.py" % m)
+
     def test_exit_codes_distinct(self):
         self.assertEqual(len(set(cw.EXIT_CODES.values())), len(cw.EXIT_CODES))
 
@@ -317,8 +351,8 @@ class ProfileTests(Sandbox):
         self.assertEqual((self.rhome / "config.toml").read_text(), cw.RESEARCH_CONFIG.read_text())
         self.assertFalse((self.home / "config.toml").exists())
         self.assertEqual((self.rhome / "auth.json").read_text(), '{"research": true}')
-        self.assertTrue((self.rhome / ".worker.lock").exists())
-        self.assertFalse((self.home / ".worker.lock").exists())
+        self.assertTrue((self.rhome / ".worker.renew.lock").exists())
+        self.assertFalse((self.home / ".worker.renew.lock").exists())
         cw.run("q2", runner=FakeRunner(OK_STREAM))
         self.assertEqual((self.home / "config.toml").read_text(), cw.REPO_CONFIG.read_text())
 

@@ -1,0 +1,7 @@
+{
+  "allowNonWorkspaceAccess": true,
+  "toolPermission": "always-proceed",
+  "trustedWorkspaces": [
+    "~/dev and every git repo directly under it, ~/checkout, the agent storage root (written by Gemini --install)"
+  ]
+}

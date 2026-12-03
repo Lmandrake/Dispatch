@@ -1,0 +1,102 @@
+#!/bin/sh
+# Gemini — start Google's Antigravity CLI (`agy`) as a full coding harness, the way `Claude` starts
+# Claude Code: in the current directory, no permission prompts, Gemini 4 Neon High (owner,
+# 2026-11-30: "High only"). Interactive local launches title the terminal window/tab
+# "Gemini: <Project>" (git repo root basename, else cwd basename) and restore it on exit;
+# Deskgemini keeps its "DESKRUN GEMINI: <Project>" title via deskrun.
+#
+#   Gemini                 interactive session here
+#   Gemini -p "..."        one headless turn (any agy flag passes through)
+#   GEMINI_MODEL=<id>      another `agy models` id for this run
+#
+# Instructions: agy reads AGENTS.md / GEMINI.md (never CLAUDE.md). ~/.gemini/AGENTS.md, installed by
+# `Gemini --install`, tells it to read ~/.claude/CLAUDE.md and every CLAUDE.md from the workspace root
+# down, so one set of rules serves both harnesses (measured 2026-11-30: a CLAUDE.md-only repo's fact
+# was read through that pointer).
+#
+# Deskgemini: the same, started on the Work Desktop from the Laptop inside a persistent session
+# (deskrun). It is this script under a second name.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd -P)
+self="$here/$(basename "$0")"
+AGY="${AGY_BIN:-$HOME/.local/bin/agy}"
+MODEL="${GEMINI_MODEL:-gemini-4-neon-high}"
+
+case "$(basename "$0")" in
+  Deskgemini|deskgemini)
+    name="${1:-gemini}"
+    case "$name" in -*) name=gemini ;; *) [ $# -gt 0 ] && shift ;; esac
+    DESKRUN_CMD="Gemini" DESKRUN_TITLE_PREFIX="DESKRUN GEMINI" exec deskrun "$name" "$@" ;;
+esac
+
+if [ "${1:-}" = "--install" ]; then
+  mkdir -p "$HOME/.local/bin" "$HOME/.gemini"
+  real=$(cd "$(dirname "$(readlink "$self" 2>/dev/null || echo "$self")")" && pwd -P)
+  ln -sfn "$real/Gemini" "$HOME/.local/bin/Gemini"
+  ln -sfn "$real/Gemini" "$HOME/.local/bin/Deskgemini"
+  if [ -e "$HOME/.gemini/AGENTS.md" ] && ! cmp -s "$real/AGENTS.global.md" "$HOME/.gemini/AGENTS.md"; then
+    cp "$HOME/.gemini/AGENTS.md" "$HOME/.gemini/AGENTS.md.bak.$(date +%Y%m%d%H%M%S)"
+  fi
+  cp "$real/AGENTS.global.md" "$HOME/.gemini/AGENTS.md"
+  # Fewest prompts: always-proceed, auto mode, trust ~/dev and every repo in it (agy otherwise asks
+  # "Do you trust this folder?" once per repo). Merged into agy's own settings, never replacing them.
+  python3 - <<'PY'
+import json, pathlib
+home = pathlib.Path.home()
+p = home / ".gemini" / "antigravity-cli" / "settings.json"
+p.parent.mkdir(parents=True, exist_ok=True)
+d = json.loads(p.read_text()) if p.exists() else {}
+roots = [home / "dev", home / "checkout"]
+trusted = set(d.get("trustedWorkspaces", [])) | {str(r) for r in roots if r.is_dir()}
+trusted |= {str(x) for x in (home / "dev").iterdir() if (x / ".git").exists()} if (home / "dev").is_dir() else set()
+d.update(toolPermission="always-proceed", agentMode="auto", allowNonWorkspaceAccess=True,
+         trustedWorkspaces=sorted(trusted))
+p.write_text(json.dumps(d, indent=2) + "\n")
+PY
+  printf 'Gemini: installed Gemini and Deskgemini in ~/.local/bin and ~/.gemini/AGENTS.md\n'
+  [ -x "$AGY" ] || printf 'Gemini: agy is not installed here: curl -fsSL https://antigravity.google/cli/install.sh | bash\n'
+  exit 0
+fi
+
+[ -x "$AGY" ] || { printf 'Gemini: no agy at %s (install: curl -fsSL https://antigravity.google/cli/install.sh | bash)\n' "$AGY" >&2; exit 127; }
+
+set_title() { printf '\033]0;%s\007' "$1"; }
+
+project_name() {
+  _root=$(git rev-parse --show-toplevel 2>/dev/null || true)
+  _name=$(basename "${_root:-$PWD}")
+  _name=$(printf '%s' "$_name" | tr -d '\000-\037\177')
+  printf '%s' "${_name:-/}"
+}
+
+should_title() {
+  [ -z "${DESKRUN_REMOTE:-}" ] && [ -t 0 ] && [ -t 1 ] || return 1
+  [ $# -gt 0 ] || return 0
+  case "$1" in
+    acp|agent|agents|changelog|conversations|help|install|mcp|mic-serve|models|plugin|plugins|remote-control|update|usage)
+      return 1 ;;
+  esac
+  for _arg do
+    case "$_arg" in
+      --) break ;;
+      -p|--print|--print=*|--prompt|--prompt=*|-h|--help|--version) return 1 ;;
+    esac
+  done
+  return 0
+}
+
+# 🔑 Started by deskrun from another machine (Deskgemini): deskrun exports DESKRUN_REMOTE=<that machine's
+# Waypoint key> into the session (owner, 2026-12-01). agy has no SessionStart hook of ours, so an
+# interactive start with no other arguments opens with this notice as its first message.
+if [ -n "${DESKRUN_REMOTE:-}" ] && [ $# -eq 0 ]; then
+  exec "$AGY" --model "$MODEL" --dangerously-skip-permissions -i "REMOTE SESSION: started by deskrun from ${DESKRUN_REMOTE} (session ${DESKRUN_SESSION:-?}). The user is at ${DESKRUN_REMOTE}, not at this machine's screen: never open, show or put a window, page, Terminal or file in front of them here; give a path or URL they can open on ${DESKRUN_REMOTE}, or reach that machine yourself. Reply with one line saying you are remote, then wait for the user's request."
+fi
+
+if should_title "$@"; then
+  set_title "Gemini: $(project_name)"
+  trap 'set_title ""' EXIT
+  rc=0
+  "$AGY" --model "$MODEL" --dangerously-skip-permissions "$@" || rc=$?
+  exit "$rc"
+fi
+exec "$AGY" --model "$MODEL" --dangerously-skip-permissions "$@"

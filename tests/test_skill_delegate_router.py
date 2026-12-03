@@ -74,16 +74,24 @@ def test_every_file_path_the_skill_names_is_on_disk(text):
     assert paths, "no paths quoted; the test would pass vacuously"
     root = pathlib.Path(__file__).resolve().parents[1]
     for p in sorted(set(paths)):
-        # `references/` is the oMLX destination's corpus, in providers/omlx/.
+        # `references/` is ambiguous and BOTH readings are real: the oMLX destination's
+        # corpus in providers/omlx/, and this skill's own references/ directory beside
+        # SKILL.md. A skill-local file resolved against the oMLX repo reports "does not
+        # exist" for a file that is right there, so try the skill's own directory first.
         from dispatchlib.omlx import OMLX_REPO
         if p.startswith("~/dev/") and not p.startswith("~/dev/Dispatch/"):
             # A sibling repo checkout (e.g. one holding a guard hook). Checked only where that checkout exists.
             sibling = pathlib.Path(p).expanduser().parents[len(pathlib.Path(p).parts) - 4]
             if not sibling.is_dir():
                 continue
-        full = (pathlib.Path(p).expanduser() if p.startswith("~")
-                else OMLX_REPO / p)
-        assert full.exists(), f"{p} does not exist"
+        if p.startswith("~"):
+            full = pathlib.Path(p).expanduser()
+        elif (SKILL.parent / p).exists():
+            full = SKILL.parent / p
+        else:
+            full = OMLX_REPO / p
+        assert full.exists(), (f"{p} does not exist, as either {SKILL.parent / p} "
+                               f"or {OMLX_REPO / p}")
 
 
 # --- the numbers -------------------------------------------------------------

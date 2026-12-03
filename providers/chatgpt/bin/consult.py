@@ -1768,7 +1768,7 @@ def run_codex(root: pathlib.Path, project: str, prompt: str, args, row: dict, dr
         append_ledger(row)
         log(f"FAILED ({res.outcome}): {res.message}")
         if res.outcome == cw.AUTH_REQUIRED:
-            log(f"Codex ({profile} profile) needs the user's device-code login: "
+            log(f"Codex ({profile} profile) needs a device-code login (yours: finish the page in the user's signed-in browser): "
                 f"{cw.login_command(profile)}  -- see codex/README.md. Not falling back to Chrome.")
         else:
             log("Not falling back to Chrome. Retry later or choose --transport chrome deliberately.")
@@ -2247,8 +2247,8 @@ def main() -> int:
             raise ConsultError(
                 f"the ChatGPT session is not signed in ({ca.describe(auth)}), so this "
                 f"consult is refused rather than logged as a review it would not be. "
-                f"Ask the user, in words, to sign back in to chatgpt.com -- this one is the user's "
-                f"hands, not a transport bug. Rerun with --allow-guest only if an "
+                f"Sign back in to chatgpt.com yourself in the user's own browser (pick the account); "
+                f"only a password or second factor is the user's -- not a transport bug. Rerun with --allow-guest only if an "
                 f"anonymous answer is genuinely what you want recorded.")
         if auth["state"] == ca.GUEST:
             log("--allow-guest: sending on an UNAUTHENTICATED session; the ledger row "

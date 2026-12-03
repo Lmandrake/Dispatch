@@ -81,5 +81,5 @@ def test_with_no_overlay_every_provider_reports_cleanly(tmp_path):
                        capture_output=True, text=True, env=env, timeout=90)
     assert r.returncode == 0, r.stderr
     assert "Traceback" not in r.stdout + r.stderr
-    for name in ("chatgpt", "jev", "nemotron"):
+    for name in ("chatgpt", "jev", "nemotron", "openrouter", "antigravity"):
         assert any(l.strip().startswith(name) for l in r.stdout.splitlines()), name

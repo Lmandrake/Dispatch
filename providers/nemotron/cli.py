@@ -135,10 +135,20 @@ def cmd_image(args):
     out.parent.mkdir(parents=True, exist_ok=True)
     steps = 4 if ("schnell" in args.model or "klein" in args.model) else args.steps
     print(f"Generating [{args.model}] {size}x{size} steps={steps}: {args.prompt!r}")
+    # 🔴 CLEAR THE TARGET BEFORE GENERATING (audit 2026-11-17). The default path is derived from the
+    # prompt alone, so a re-run with a new --seed or --steps writes to the SAME file. A failed
+    # regeneration used to exit before write_bytes and leave the PREVIOUS run's PNG sitting there --
+    # and the skill tells the agent to "look at the result (it's saved to disk)". It would then open
+    # a stale image and report it as this run's output. Unlinking makes the failure visible.
+    stale = out.exists()
+    if stale:
+        out.unlink()
     r = client.generate_image(args.model, args.prompt, width=size, height=size,
                               steps=steps, seed=args.seed)
     if not r.ok:
-        sys.exit(f"ERROR: {r.error}")
+        sys.exit(f"ERROR: {r.error}"
+                 + (f"\nNOTE: {out} was removed before this attempt, so there is NO image at that "
+                    f"path now. An earlier run's image is not this run's output." if stale else ""))
     out.write_bytes(r.image)
     print(f"saved {out}  ({r.latency:.1f}s, {r.width}x{r.height})")
     if args.open:

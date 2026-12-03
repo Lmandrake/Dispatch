@@ -404,7 +404,15 @@ def live() -> int:
         print(describe(v))
         print(f"  state={v['state']} plan={v['plan']!r} auth_mode={v['auth_mode']!r} "
               f"usable={is_usable(v)}")
-        return 0 if is_usable(v) else 1
+        # 🔴 UNKNOWN is exit 2 (could not read), never 1 (guest). `is_usable` is False for both, so
+        # `0 if is_usable(v) else 1` reported "you are signed out" for a 503 from the accounts
+        # endpoint, an unparseable payload, or a cookie-only read -- and the skill's documented
+        # response to exit 1 is to ask the user in words to sign in again, on a session that is
+        # signed in and merely unreadable. preflight.py already keeps this distinction
+        # (UNDETERMINED); this CLI did not. Found by audit 2026-11-17.
+        if is_usable(v):
+            return 0
+        return 1 if v["state"] == GUEST else 2
     finally:
         c.close()
 

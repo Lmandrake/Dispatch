@@ -144,12 +144,23 @@ def _sort_key(row: dict):
             -(row.get("max_tokens_effective") or 0))
 
 
+def roster_refs(roster: dict | None) -> set[str] | None:
+    """Refs in a roster.json dict, or None when no roster is given (no filtering)."""
+    if roster is None:
+        return None
+    return {m["ref"] for m in roster.get("models", [])}
+
+
 def recommend(table: dict, activity: str, mode: str = "nothink",
-              egress: str = "local") -> dict:
+              egress: str = "local", roster: dict | None = None) -> dict:
     """Pick the model a job should go to. Returns a plain dict describing the choice,
     the tier, the numbers behind it, and the runners-up. model_ref is None when no
     measured local option clears even the VERIFY bar (or none was measured at all)."""
     cands = _candidates(table, activity, mode, egress)
+    present = roster_refs(roster)
+    if present is not None:
+        # ROUTING_TABLE_RECONCILE_WITH_ROSTER: never rank a model the roster does not hold.
+        cands = [r for r in cands if r.get("model_ref") in present]
     kind = table.get("activities", {}).get(activity, {}).get("kind")
     if not cands:
         return {"activity": activity, "mode": mode, "kind": kind, "egress": egress,
@@ -592,7 +603,17 @@ def run_job(activity: str, prompt: str, *, table: dict | None = None,
         output, finish = _attempt(budget * 2)
 
     truncated = finish == "length"
+    # 🔴 AN EMPTY REPLY IS ITS OWN OUTCOME, never a successful empty answer (audit 2026-11-17). A
+    # `stop` with content "" used to return output="" truncated=False at exit 0 -- indistinguishable
+    # from a correct empty answer, which is fatal here because jobs A2 (grep triage) and A3 (log
+    # signatures) have legitimately-empty correct answers. A caller cannot tell "no file has a real
+    # TODO" from "the server returned an empty choice", so the caller must assert it, not infer it.
+    empty = not truncated and not (output or "").strip()
     reason = ""
+    if empty:
+        reason = (f"the model returned an empty response (finish_reason {finish!r}); this is NOT the "
+                  f"same as an empty ANSWER -- if an empty result is a valid answer for this job, "
+                  f"re-run and assert it explicitly rather than reading it from silence")
     if truncated:
         # Withhold the fragment rather than hand it back. A response cut off at the
         # token ceiling is as likely to be the model thinking out loud as an answer,
@@ -607,4 +628,4 @@ def run_job(activity: str, prompt: str, *, table: dict | None = None,
 
     return {"model_ref": model_ref, "tier": rec["tier"], "output": output,
             "finish_reason": finish, "verify": rec["tier"] == VERIFY,
-            "truncated": truncated, "retried": retried, "reason": reason}
+            "truncated": truncated, "empty": empty, "retried": retried, "reason": reason}

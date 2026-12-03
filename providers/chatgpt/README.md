@@ -32,6 +32,8 @@ references/
   prompt-patterns.md          framings that produced findings rather than praise
   ledger.md                   the effectiveness record, and how to read it back
 bin/
+  gpt_door.py                 the one Codex door: ask, image, agent, status, renew, log
+  door_image.py, image_guard.py, door_agent.py, door_signin.py   its parts
   consult.py                  the driver
   cdp_client.py               stdlib-only CDP websocket client
 ledger/consults.jsonl         append-only record of every consultation and its outcome

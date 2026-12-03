@@ -1,0 +1,99 @@
+#!/bin/zsh
+# omlx-admin — run an oMLX ADMIN operation (load/unload/list models, reload server).
+#
+# WHY THIS EXISTS
+#
+# oMLX has TWO auth paths on the same port (127.0.0.1:8000) and they are not interchangeable:
+#
+#   /v1/*         inference + read-only status.  Accepts  Authorization: Bearer <api_key>.
+#   /admin/api/*  load, unload, reload, settings. REFUSES the bearer token outright with
+#                 {"detail":"Admin authentication required"} and requires a SESSION COOKIE.
+#
+# The session is obtained by POSTing the SAME api_key to /admin/api/login, which replies
+# {"success":true} and sets  omlx_admin_session=<token>; HttpOnly; Max-Age=86400; Path=/; SameSite=lax
+# (measured 2026-11-05). So it is not a different secret or a higher privilege — it is the same
+# key exchanged for a 24-hour cookie. `sudo` is irrelevant: this is application auth inside a
+# user-owned process, not an OS permission. Nothing here needs root.
+#
+# The trap this script exists to prevent: a bearer token on an admin route returns a 401-shaped
+# JSON body with HTTP 200-ish framing in curl's default output, so it reads like a permissions
+# problem to be escalated rather than a wrong-auth-scheme problem to be fixed. It cost one
+# session ~10 minutes of trying header variants (X-Admin-Key, the secret_key, bearer secret_key)
+# that cannot work by construction.
+#
+# Usage:
+#   omlx-admin status                 # per-model loaded/size table (uses /v1, no session needed)
+#   omlx-admin list                   # full admin model list (session)
+#   omlx-admin load   <model-id>
+#   omlx-admin unload <model-id>
+#
+# Exit: 0 ok · 2 usage · 3 server unreachable · 4 login failed · 5 operation failed.
+
+set -u
+BASE="${OMLX_BASE_URL:-http://127.0.0.1:8000}"
+SETTINGS="${OMLX_SETTINGS:-$HOME/.omlx/settings.json}"
+
+die() { print -u2 -- "omlx-admin: $1"; exit "${2:-1}" }
+
+[ -f "$SETTINGS" ] || die "no settings at $SETTINGS (is oMLX installed?)" 3
+KEY="$(python3 -c "import json,pathlib,sys
+try: print(json.loads(pathlib.Path('$SETTINGS').read_text())['auth']['api_key'])
+except Exception as e: sys.exit(1)" 2>/dev/null)" \
+  || die "could not read auth.api_key from $SETTINGS" 3
+[ -n "$KEY" ] || die "auth.api_key in $SETTINGS is empty" 3
+
+curl -s --max-time 5 "$BASE/health" >/dev/null 2>&1 \
+  || die "oMLX not answering at $BASE (start the app, or set OMLX_BASE_URL)" 3
+
+cmd="${1:-}"; shift 2>/dev/null || true
+
+# Read-only status needs no session: /v1 takes the bearer token.
+if [[ "$cmd" == "status" ]]; then
+  curl -s --max-time 10 -H "Authorization: Bearer $KEY" "$BASE/v1/models/status" \
+    | python3 -c "
+import json,sys
+d=json.load(sys.stdin)
+print(f\"in-use {d['current_model_memory']/2**30:.1f}GB of {d['final_ceiling']/2**30:.1f}GB ceiling   loaded {d['loaded_count']}/{d['model_count']}\")
+print(f\"load estimate {d['load_seconds_per_gb_estimate']:.2f} s/GB over {d['load_time_observations']} observations\")
+print()
+for m in sorted(d['models'], key=lambda x: (not x['loaded'], x['id'])):
+    a = m.get('actual_size'); e = m.get('estimated_size') or 0
+    astr = f\"{a/2**30:6.1f}GB\" if a else '    -  '
+    print(f\"{'LOADED' if m['loaded'] else '  -   '}  {m['id']:40s} resident={astr} est={e/2**30:6.1f}GB ctx={m.get('model_context_length')}\")
+"
+  exit $?
+fi
+
+# Everything below is an admin route and needs the session cookie.
+JAR="$(mktemp -d)/cookies.txt"
+trap 'rm -rf "$(dirname "$JAR")"' EXIT
+
+login_out="$(curl -s --max-time 10 -c "$JAR" -X POST \
+  -H 'Content-Type: application/json' \
+  -d "{\"api_key\":\"$KEY\"}" "$BASE/admin/api/login" 2>/dev/null)"
+print -r -- "$login_out" | grep -q '"success":true' \
+  || die "admin login rejected the api_key from $SETTINGS: $login_out" 4
+
+case "$cmd" in
+  list)
+    curl -s --max-time 10 -b "$JAR" "$BASE/admin/api/models" \
+      | python3 -c "
+import json,sys
+for m in json.load(sys.stdin)['models']:
+    print(('LOADED' if m.get('loaded') else '  -   '), m['id'])
+"
+    ;;
+  load|unload)
+    model="${1:-}"
+    [ -n "$model" ] || die "usage: omlx-admin $cmd <model-id>  (see: omlx-admin status)" 2
+    # A load can take a while: the server's own estimate is ~0.44 s/GB, so a 30GB model is ~15s,
+    # but a cold read off disk is slower. 300s is generous and still bounded.
+    out="$(curl -s --max-time 300 -b "$JAR" -X POST "$BASE/admin/api/models/$model/$cmd" 2>/dev/null)"
+    print -r -- "$out"
+    print -r -- "$out" | grep -q '"status":"ok"' || exit 5
+    ;;
+  *)
+    print -u2 -- "usage: omlx-admin {status|list|load <model>|unload <model>}"
+    exit 2
+    ;;
+esac

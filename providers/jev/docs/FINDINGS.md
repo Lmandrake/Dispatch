@@ -199,3 +199,109 @@ that apply here:
   new candidates across two lexical passes and one mechanism pass in CoverageMap. Asking
   Jev about risk 14 is the highest-information single experiment available, because three
   unrelated methods have already returned nothing.
+
+---
+
+## 2026-11-05 — Third-party benchmark, and a measured open-weight alternative that failed
+
+### Jev now has an independent large-scale evaluation, and it is favourable
+
+**`arXiv:2609.37647`, "Evaluating and Benchmarking the System One Model Jev"** — Deußer,
+Ramamurthy, Sparrenberg & Sifa, 2026-09-29. Code:
+`github.com/AppliedMachineLearning-Lab/jev-benchmarking`. **Abstract read in full via the owner's
+browser session (HTTP 200); the PDF is UNOBTAINED** — treat every figure below as published-abstract
+provenance, not read-from-tables.
+
+`jev-1.13.0`, zero-shot, **37 datasets, 346,009 requests, under US$10**, one frozen template per
+dataset, full evaluation splits.
+
+| finding | figure |
+|---|---|
+| Accuracy ceiling | 95–99% on IMDB, SST-2, HellaSwag, ARC |
+| vs **Qwen3.8-27B** (exact option probabilities) | **Jev wins 27 of 37**; *"none of Qwen's leads outside the bootstrap intervals"* |
+| vs **Gemma-4-E4B** | **Jev wins 37 of 37** |
+| Calibration | *"choice probabilities are well calibrated and support selective prediction"* |
+| Binary thresholds | tuning raised micro-F1 on UNFAIR-ToS **0.50 → 0.75** |
+| Where all three degrade | low-resource languages, **fine-grained or noisy labels, and rubric-based judgments** |
+| Sequential decisions | 35% ALFWorld unseen, 42% of 90 TextWorld, 21% BabyAI-Text, 90% optimal Blackjack. *"It often repeats actions that had no effect."* **Qwen completes more ALFWorld (54.5%) and TextWorld (51.1%)** |
+
+🔑 **Why this matters to Dispatch specifically: the two baselines are our own best free rungs.**
+`Qwen3.8-27B` is the only `DELEGATE`-tier local model in `providers/omlx/routing/`, and Gemma-4 is
+an on-prem service's `gemma4:31b-128k`. An independent party has now scored Jev against both, via their exact
+option probabilities (i.e. the logit-readout configuration), and Jev wins. That is the strongest
+accuracy argument for the Jev route we have, and it did not come from the vendor.
+
+⚠️ **The standing caution, from the same abstract:** rubric-based judgments are a named weak spot
+for Jev *and* both open models. Any Granite-style keep/cut with a multi-clause criterion is a rubric.
+So the honest expectation is: strong on narrow closed-set calls, unreliable on the judgments that
+carry the most weight. And binary outputs need **tuned thresholds** — a zero-shot binary probability
+is not ready to act on.
+
+### Laya (`laya-mlx`) was installed, measured, and removed
+
+The open-weight, MLX-native, Jev-API-shaped candidate from
+`docs/research/2026-11-05-decision-models/`. Installed and tested on this machine 2026-11-05, then
+**uninstalled** (venv and the `aac6fef/laya-mlx` HF cache deleted; other MLX caches untouched).
+
+**Install and latency reproduced the published claims.** `laya-mlx` 0.6.0; `QTYPES` =
+`{'choice': 0, 'score': 1, 'noul': 2}` — the three primitives are genuinely the same interface.
+Cold load 10.2 s, warm 0.3 s. **9.8 ms p50 at 1 question, 12.7 ms at 2** (M4 Max). But **47.1 ms at
+3 questions** — fan-out is worse than linear, so **Jev's "twelve questions cost barely more than one"
+does not transfer to this model.** Its checkpoint also self-warns that confidence is uncalibrated for
+option sets of 11+.
+
+🔴 **It failed the one judgment we hold frontier labels for, in the worst possible way.** Zero-shot
+against 20 blind Opus keep/cut grades (Granite `E9_break_even`), questions worded from Opus's own
+criterion verbatim:
+
+| metric | value |
+|---|---|
+| agreement | 7/20 = **0.350** |
+| balanced accuracy | **0.500** (tp 7/7, tn **0/13**) |
+| **false-preserve** | **13/13 = 1.000** |
+| AUC of its keep-probability | **0.286 — inverted** |
+| best bal_acc at any tuned threshold | **0.500** |
+
+**It answered "keep" to all 20 items** — a constant function, not a weak screen. And its ranking is
+*anti*-correlated with the frontier label: items Opus cut scored higher. Sub-questions: `nonobvious`
+AUC 0.462 (chance), `loadbearing` AUC 0.615.
+
+**For a routing table this is the important distinction: a model that MISSES is usable, a model that
+confidently keeps everything is not.** A screen with a 100% false-preserve rate saves nothing, and an
+inverted ranking actively promotes the wrong candidates to the expensive tier. This is why
+`false-preserve`, not accuracy, is the metric to demand from any cheap screen before routing to it.
+
+**It is also the predicted failure, which raises confidence in the prediction.** The calibration
+literature surveyed the same day (Desai & Durrett, read from the PDF) gives fitted encoders sub-1%
+ECE **in-domain** and 11–13% **out-of-domain, where temperature scaling fails.** Laya's published
+figures are SST-2 sentiment and AG News; the test material was dense technical prose about NASA data
+products. Out-of-domain encoder calibration collapse, observed on our own data.
+
+**Caveats that do not change the verdict:** n=20, one judgment, one prompt wording, no temperature
+fitted (with 13/13 false preserves there is no threshold to fit). A different judgment or a
+fine-tune might do better — but at 84 total labels a fine-tune cannot certify its own gain, and a
+constant-output zero-shot is a poor starting point.
+
+**Evidence preserved** (scripts and the per-item result table) at
+a private evidence folder — `laya_vs_opus.py`,
+`laya_vs_opus.json`, `lr_floor.py`, `smoke.py`. Reinstall is 15 minutes if ever wanted.
+
+### The honest floor was run first, and it is chance
+
+TF-IDF + logistic regression on the same 20 labels, leave-one-out: **both word-ngram and char-ngram
+variants predicted "cut" 20/20**, scoring 0.650 raw / **0.500 balanced** — identical to majority
+class. So nothing lexical separates these labels at n=20. The floor offers no competition, but it
+also provides no evidence the judgment is learnable from text alone at this sample size.
+
+### What this leaves
+
+1. **Jev stays the recommended route in this class**, now with third-party evidence beating both of
+   our best free rungs across 37 datasets for under $10. Cost was never the constraint.
+2. **The logit-readout route on `Qwen3.8-27B`** (weights already local; `anyjev` / `jevmlx`) is the
+   remaining open-weight probe worth running, and the paper gives a published reference point for
+   what to expect from exactly that configuration.
+3. **Get more labels before fitting anything.** Binary judgments in this class are
+   threshold-sensitive by the paper's own measurement (0.50 → 0.75 from tuning alone), and 20 labels
+   on one judgment cannot tune a threshold.
+4. **Demand `false-preserve`, not accuracy**, from every candidate screen. Laya's accuracy looked
+   survivable at 0.350 agreement; its false-preserve rate of 1.000 is what disqualified it.

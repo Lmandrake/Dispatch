@@ -34,7 +34,7 @@ asking.
     python3 bench/cpu_bench.py --out <agent-storage>/NewHarness/runs/<name> --plan pilot --reps 3
     python3 bench/summarize.py <agent-storage>/NewHarness/runs/<name>
 
-The pilot takes about 35 min and a few hundred haiku calls. Copy `runs.jsonl`, `meta.json` and
+The pilot takes about 35 min and a few hundred model calls (the 2026-10-23 pilot ran on Haiku, which is now banned; the default is Sonnet). Copy `runs.jsonl`, `meta.json` and
 `SUMMARY.md` into a local results directory.
 
 Capability suite: `python3 bench/capability_bench.py --out <agent-storage>/NewHarness/runs/<name> --model-alias sonnet --arms claude-stock,pi-bare-stdin,omp-bare`, then `python3 bench/cap_summary.py <run>`.

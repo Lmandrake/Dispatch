@@ -113,7 +113,17 @@ numbers applicable to your dispatch, so writing your own instruction defeats it 
 input file — it refuses rather than quietly answering a different question), **3**
 refused (a `DO NOT`/`UNKNOWN` tier, or a non-local endpoint), **4** truncated twice so
 no output, **5** no measured job for that code and therefore no instruction to
-compose. Nothing is written to disk and no prompt or output text is stored anywhere.
+compose, **6** the model returned an **empty response**. Nothing is written to disk and
+no prompt or output text is stored anywhere.
+
+🔴 **Exit 6 exists because an empty reply and an empty ANSWER are different facts, and
+A2 and A3 have legitimately-empty correct answers** (no file has a real TODO; no log
+line matched). Before 2026-11-17 a `stop` with empty content returned exit 0 and no
+text, so a caller could not tell "I looked and there is nothing" from "the server
+returned an empty choice". **If an empty result is a valid answer for your job, re-run
+and assert it explicitly — never read it from silence.** On exit 4 and 6 the banner
+goes to **stderr**, not stdout: a redirect used to leave a ~40-byte file holding only
+the banner, which survives an is-non-empty check while containing no answer.
 
 `./bin/route run A3 --fixture-input` dispatches the job's own measured material — a
 live end-to-end check that the server, the gate and the envelope all still work,
@@ -150,18 +160,31 @@ information they need to decide how hard to look.
   have never measured and currently refuse outright. A reasoning-shaped job added
   here must be swept on its own; neither result transfers.
 
-  Two corollaries. **Effort is a bigger lever than model choice** — the coherence
-  probe found the model effect indistinguishable from zero, while effort moves this
-  one model by more than the entire spread between our local models. So "which
-  local model" matters far less than "which mode, for which shape of task". And
-  **do not go shopping for a better local model on the strength of an index**: many
-  open-weight models outscore ours, but everything that both fits this machine's
-  memory and beats `Qwen3.8 27B` at xhigh is a far larger mixture-of-experts whose
-  4-bit haircut erases the gain. The fleet is not the bottleneck.
+  Two corollaries. **Effort is a large lever on one model** — the coherence probe
+  found the model effect indistinguishable from zero, while effort doubles this one
+  model's index (10.03 non-reasoning → 20.11 xhigh, v5.0.1). So "which mode, for
+  which shape of task" is a question worth asking before "which local model". And
+  **do not go shopping for a better local model on the strength of an index**: 16
+  open-weight models outscore ours, but every one that beats `Qwen3.8 27B` at xhigh
+  is a far larger mixture-of-experts (552B–2.8T total parameters against our 27B)
+  whose 4-bit haircut erases the gain on this machine's memory.
+
+  🔴 **This USED to say effort beats model choice outright, and that is withdrawn.**
+  It rested on effort's gain exceeding the whole spread between our local models,
+  which was true when written (spread 9.59 across three models, effort +13.55) and
+  was falsified by installing `K2-Horizon-MoVA-36B-A4B` — a local model scoring 25.3
+  against the 20.2 we serve. The comparison also cannot be re-run honestly today:
+  only `Qwen3.8 27B` has a v5.0.1 score, and the other three fleet rows are v4.3.2
+  scores carried forward, so "the spread between our local models" is not a number
+  one generation of the index can produce. Both halves of the retraction are
+  independent of each other.
 
   Figures behind this: `providers/omlx/references/artificial-analysis-cost.json`
-  (retrieved 2026-09-30) and `charts/06-intelligence-vs-cost.html`. Re-read them
-  rather than trusting a number quoted here.
+  (retrieved 2026-11-06, Intelligence Index **v5.0.1**) and
+  `charts/06-intelligence-vs-cost.html`. Re-read them rather than trusting a number
+  quoted here — and **read `indexVersion` on a row before comparing two scores**: AA
+  redefined the index between v4.3.2 and v5.0.1, every row the two snapshots share
+  moved DOWN, and ours roughly halved.
 - **A truncated response is withheld, not returned.** Dispatch retries once at double
   the budget; if it hits the ceiling again you get no text, because a cut-off response
   is as likely to be the model reasoning as an answer.

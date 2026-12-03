@@ -13,14 +13,19 @@ here drifted into being false when they were hardcoded beside data that moved.
 
 ENCODING, redundant on purpose so the chart does not depend on colour:
 
-  group      colour AND shape   square = enterprise gateway, circle = outside, triangle = local
+  group      colour AND shape   square = someone else's server (the gateway, or an
+                                on-prem service -- the colour separates them),
+                                circle = outside, triangle = local
   provenance fill               solid = AA measured, hollow = AA's own estimate,
                                 hollow + dashed = ours
   uncertainty a bar             drawn on any axis we computed rather than read
+  no cost     "(free)" in the label, and the mark sits on the axis origin. Not the
+              cheapest: no cost position exists (see `costmap`'s on-prem comment).
 """
 from __future__ import annotations
 
 import html
+import json
 import math
 import re
 import pathlib
@@ -33,19 +38,30 @@ sys.path.insert(0, str(REPO / "evals" / "harness"))
 import costmap as C  # noqa: E402
 
 OUT_DEFAULT = REPO / "charts" / "06-intelligence-vs-cost.html"
+#: Flat-rate plans drawn as derived "Personal" points on the COST chart only. Data,
+#: not code, so a new plan or a revised allowance is an edit to the JSON.
+PLAN_PRICING = HERE.parent / "plan-pricing.json"
 
-W, H = 1180, 700
+W, H = 1180, 960
 #: The right margin only has to hold the widest label that lands on the right
 #: edge, not every label -- an earlier 300 left ~450px of dead space and squeezed
 #: the plot into two thirds of the width.
 #: T was 92 with an HTML legend floating above the plot. The legend now lives
 #: inside the grid, so that headroom is dead space.
 #: R dropped 56 -> 34 on 2026-10-01, once far-right labels were forced inward (see
-#: `place_labels`). While `Claude Fable 5.1` and `Claude Sonnet 5.5` took OUTWARD labels
-#: the margin had to hold ~140px of text past the marker; with every label in the right
-#: quarter now pointing inward, the only thing living out there is the axis's `+$`
-#: annotation. Those 22px go to the data. Re-check the right edge after any change that
-#: lets a far-right label escape outward again — the two are coupled.
+#: `place_labels`). While two Claude labels took OUTWARD labels the margin had to hold
+#: ~140px of text past the marker; with every label in the right quarter now pointing
+#: inward, the only thing living out there is the axis's `+$` annotation. Those 22px go
+#: to the data. Re-check the right edge after any change that lets a far-right label
+#: escape outward again — the two are coupled.
+#:
+#: 🔴 RE-CHECKED 2026-11-18, when `Claude Fable 5.2` was seated at $26.54/task and took
+#: the cost domain from $13.25 to $27.07. It is now the rightmost mark on chart 06 at 98%
+#: of the axis, which is precisely the far-right case this comment warns about -- and
+#: `place_labels` placed it INWARD, as designed, so R stayed at 34 and nothing escaped.
+#: What the wider domain actually did was the opposite of a squeeze: it pulled every other
+#: fleet point LEFT, which emptied the right quarter that used to be crowded. Verify by
+#: rendering, not by reasoning: the two are still coupled.
 L, R, T, B = 104, 34, 58, 104
 PX0, PX1 = L, W - R
 PY0, PY1 = T, H - B
@@ -66,6 +82,18 @@ GROUP_STYLE = {
     C.OUTSIDE: ("var(--g-out)",  "circle",   "paid, outside only"),
     C.LOCAL:   ("var(--g-loc)",  "triangle", "local, installed"),
     C.LOCAL_CANDIDATE: ("var(--g-loc)", "triangle", "local, could install"),
+    # SERVED on-prem, free to us, nobody's to buy. Its own colour (`--g-onp`) because
+    # it is a fifth access route, and a square because that is what "someone else's
+    # server" has meant on this chart since the gateway got one.
+    #
+    # Colour MEASURED, same floor as every value above: light #b82418 reads 6.19:1 on
+    # #fcfcfb, dark #ff7055 reads 6.39:1 on #1a1a19. Separation was measured too, not
+    # eyeballed -- a seventh hue into a six-hue palette is where "it looks different to
+    # me" stops being evidence. Its nearest neighbour is dE 47.2 (light, vs --g-out)
+    # and 44.0 (dark, vs --g-out), both WIDER than the worst existing pair on the chart
+    # (dE 38.3 light between --g-gw and --g-loc, 34.6 dark between --g-gw and --v-ds),
+    # so it does not crowd the palette it joins.
+    C.ONPREM: ("var(--g-onp)", "square", "on-prem, free to us"),
     # Square for a not-yet-served server; its own colour because it is not served yet.
     C.ONPREM_SOON: ("var(--g-hpc)", "square", "Coming soon"),
 }
@@ -73,6 +101,77 @@ GROUP_STYLE = {
 #: our fleet, not a fourth thing competing for attention. Named separately from
 #: GROUP_STYLE so it cannot be picked up by the fleet-drawing loop.
 FRONTIER_COLOUR = "var(--mut)"
+
+#: Access groups whose effort-ladder rungs get a VISIBLE label rather than a
+#: hover-only tooltip. Every reachable group, which is every group `load_ladders`
+#: can produce — it already excludes local models — so the scope is "a ladder we
+#: can actually buy a rung on". The frontier's and the watched vendors' rungs are
+#: not drawn as ladders at all, so nothing grey gains a label from this.
+#:
+#: 🔴 WHY THIS EXISTS, measured 2026-11-18. The owner deleted a Slack post whose
+#: whole claim was that Fable 5.2 "strongly depends on the effort you use", partly
+#: because the chart "had only a single Fable 5.2 indicator unlike our local
+#: graphs". Both halves were true: rungs were drawn as `class="rung"` dots whose
+#: effort lived ONLY in a `<title>` tooltip, so 84 rungs across 18 ladders carried
+#: no visible text, and a chart sent to support a claim about effort named exactly
+#: one effort setting. A grep for `· low` finds the tooltip and "proves" a label
+#: that no reader can see — grep inside `<text>` content instead
+#: (`tests/test_rung_labels.py` does).
+RUNG_LABEL_GROUPS = frozenset(GROUP_STYLE) - {C.LOCAL}
+
+#: WHICH reachable ladders get labelled rungs, as regexes on the fleet label.
+#: Empty tuple = every ladder in `RUNG_LABEL_GROUPS`.
+#:
+#: 🔴 NARROWED TO THE FABLE LINES, and every wider scope was rendered and counted
+#: at 1180x700 before this one was chosen. The figure that decides it is COLLISIONS
+#: ON A FABLE 5.2 MARK OR LABEL, which must be zero on both charts — a chart sent to
+#: support a claim about Fable's effort curve may not have that curve's labels sitting
+#: under someone else's text. Overlapping label pairs, chart 06 / chart 07:
+#:
+#:     scope          rungs   pairs 06   pairs 07   Fable-5.2 collisions
+#:     (base, none)       0    53 / 32    23 / 11   0 / 0
+#:     Fable only        10    35         17        0 / 0      <- chosen
+#:     all Claude        30    64         49        1 / 2
+#:     all reachable     81   206        190        4 / 6
+#:
+#: (Two columns for the base because the least-overlap fallback below improves it on
+#: its own; the right-hand figure is the one this commit ships.)
+#:
+#: The GPT ladders are the crowd: 51 of the 81 rungs are GPT tiers whose four- and
+#: five-rung ladders interleave in one mid-plot band, and their labels collide with
+#: each other and then with ours. Opus 5/5.5 and Sonnet 5/5.5 add 20 more rungs in the
+#: same band, which is why even the all-Claude scope cannot keep Fable clean. Those
+#: rungs keep their hover tooltip, exactly as before — nothing is lost, only unlabelled.
+#:
+#: Fable 5.1 is in scope with 5.2 deliberately: both are reachable, both are drawn, and
+#: labelling one version's rungs while the other's stay anonymous dots is the kind of
+#: asymmetry a reader reads as a data gap. It also costs nothing measurable (10 rungs
+#: against 5: 35 pairs against 34 on chart 06).
+#:
+#: 🔴 Widening this is a MEASUREMENT, not a judgement: re-run the sweep in
+#: `tests/test_rung_labels.py` and read the Fable collision count. Do not reason about
+#: whether a region looks sparse — the brief for this change assumed Fable's rungs sat
+#: in the empty right half, and `low` at $3.10 and `medium` at $3.80 are in fact inside
+#: the busiest column on the chart.
+RUNG_LABEL_LINES = (r"^Claude Fable\b",)
+
+#: How a rung names itself on the plot.
+#:
+#: MEASURED at 1180x700, every form rendered and counted. The bare effort word
+#: (`· low`, 36px) is the cheapest to place and the only one that cannot be read:
+#: ten anonymous `· low` fragments on a chart with 17 ladders name no model, and
+#: the one ladder the reader was sent to find is the one they cannot identify.
+#: Dropping the vendor (`Fable 5.2 · low`) saves 24px and buys nothing — at the
+#: chosen scope it measured WORSE (2 Fable collisions on chart 07 against 0).
+#: The qualified form is ~146px, reads in isolation, and at the Fable-only scope
+#: places clean on both charts. Full is the default.
+#:
+#: 🔴 A FALSE CHEAP ANSWER TO AVOID, measured here: an overlap count that greps the
+#: SVG text for "Fable 5.2" scores the BARE wording 0 collisions on both charts,
+#: because `· low` contains no model name. That is the instrument failing to see,
+#: recorded as a clean result — the same class of defect as the tooltip grep in
+#: LESSONS.md. Count by the model each label NAMES, never by its visible characters.
+RUNG_LABEL_QUALIFIED = True
 #: Spotlit vendors (`C.SPOTLIGHT_PATTERNS`): not ours, but drawn in their own colour
 #: with a cross, the "unreachable" glyph, so colour says WHO and shape says NOT OURS.
 SPOTLIGHT_STYLE = {"DeepSeek": "var(--v-ds)"}
@@ -82,21 +181,50 @@ SPOTLIGHT_STYLE = {"DeepSeek": "var(--v-ds)"}
 #: produced by PROJECTING the x fields onto a different measure rather than by
 #: copying the generator -- which is how the three older charts in this repo drifted
 #: apart from each other.
+#: \uD83D\uDD34 `vfmt` and `aria` exist because the TICK formatter alone is not enough. Both
+#: charts are rendered by projecting `p.x` onto a different measure, but every tooltip
+#: and the aria-label used to hardcode `${x}/task`. Chart 07 therefore printed
+#: "$2,160.2513/task" for a point that sits at 36 MINUTES -- the right position with a
+#: label off by 60x and in the wrong dimension, on 222 of its 223 tooltips. A projected
+#: axis has to carry its own value formatter, or the projection silently lies in text.
+#: `vfmt` takes (value, decimals) so a caller can keep the precision it wants.
 AXES = {
     "cost": dict(
         out="06-intelligence-vs-cost.html",
         title="Performance vs. Cost (not response time)",
         axis="cost per task (USD)",
-        ticks=(0, 1, 2, 3, 4, 5, 6, 7, 8),
+        # Extended to $26 on 2026-11-18, when seating Claude Fable 5.2 Max ($26.54/task,
+        # 2.6x the next dearest thing we reach) took the domain from $13.25 to $27.07.
+        # A tick list that stopped at $20 left the dearest 26% of the axis unlabelled, so
+        # the reader had no gridline to read the headline point against. The $2 step is
+        # KEPT rather than coarsened: at this domain the ticks sit 77px apart and the
+        # widest label ("$26") measures ~43px at the 25px tick font, so they do not
+        # collide. Re-measure both if the domain grows again.
+        ticks=(0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26),
         fmt=lambda v: f"${v:g}",
+        vfmt=lambda v, d=2: f"${v:,.{d}f}/task",
+        vbare=lambda v, d=2: f"${v:,.{d}f}",
+        aria="USD cost per task",
         icon="+$", icon_cls="dirn cash",
     ),
     "time": dict(
         out="07-intelligence-vs-time.html",
         title="Performance vs. Response Time (not cost)",
         axis="end-to-end time per task (minutes)",
-        ticks=(0, 600, 1200, 1800, 2400, 3000, 3600),
+        ticks=tuple(range(0, 14401, 1200)),
         fmt=lambda v: f"{v / 60:g}",
+        # Seconds in, minutes out: the stored value is seconds, the axis is minutes,
+        # so a tooltip that echoed the raw number would disagree with the gridline
+        # the reader is looking at.
+        #
+        # Decimals are CLAMPED to 1, ignoring the caller's request. The cost sites ask
+        # for up to 4 because a local model's cost is fractions of a cent, but the same
+        # 4 on minutes reads "36.0042 min" -- five significant figures on a number
+        # whose own uncertainty bar spans 21 to 62 minutes. Precision the measurement
+        # does not have is a false claim, whatever the axis it came from.
+        vfmt=lambda v, d=2: f"{v / 60:,.1f} min/task",
+        vbare=lambda v, d=2: f"{v / 60:,.1f}",
+        aria="end-to-end minutes per task",
         icon="+\u23F1", icon_cls="dirn clock",
     ),
 }
@@ -149,6 +277,78 @@ def short_name(name: str) -> str:
     first = rest.split(",")[0].strip()
     # A bare mode or effort word ("max", "low", "Non-reasoning") is already short.
     return f"{base} · {first.lower()}" if len(first) <= 14 else base
+
+
+def rung_label(name: str) -> str:
+    """An effort rung's visible label: `Claude Fable 5.2 · low`, or `· low` bare.
+
+    `short_name` already produces the qualified form; this exists to name the
+    choice between the two and to guarantee the effort word is never dropped.
+    A row whose effort `short_name` cannot find is a ladder bug upstream in
+    `costmap._effort_rank` (which would not have returned a rank), so it raises
+    rather than drawing an unnamed dot that looks labelled.
+    """
+    full = short_name(name)
+    if " · " not in full:
+        raise ValueError(f"{name!r} is on an effort ladder but carries no effort "
+                         "word; costmap._effort_rank and short_name disagree")
+    return full if RUNG_LABEL_QUALIFIED else "· " + full.split(" · ", 1)[1]
+
+
+#: Quantisation suffixes stripped from an INSTALLED model's chart label.
+#:
+#: Owner, 2026-11-06: "yes you may drop postfix." The full id always survives in the
+#: tooltip, so nothing is lost by it.
+#:
+#: WHY IT MATTERS, measured 2026-11-05: frontier rows go through `short_name` while the
+#: installed fleet carried its full repo id, so OUR OWN models had the widest label
+#: boxes on the chart and lost the anti-collision search to the grey context they exist
+#: to stand out against. `K2-Horizon-MoVA-36B-A4B-8bit` -- the best-scoring model on
+#: this machine -- needed a 177px leader line on chart 06 (the longest of anything we
+#: own) and on chart 07 was placed 253px from its marker with NO leader at all. The
+#: owner could not find it on either chart.
+#:
+#: 🔴 The suffix is DISPLAY-ONLY. Two of our rows are the same weights at different
+#: quantisations (`Qwen3.8-27B-8bit` and `Qwen3.8-27B-OBLITERATED-OptiQ-4bit`), so
+#: stripping the bit-width alone would collide them into one name. Order matters: the
+#: longest matching suffix wins, and `-OBLITERATED-OptiQ-4bit` keeps its variant word.
+QUANT_SUFFIXES = ("-OptiQ-4bit", "-MLX-4bit", "-8bit", "-4bit")
+
+
+def fleet_label(label: str) -> str:
+    """An installed model's label with its quantisation suffix removed.
+
+    Collision-safe by construction: a test asserts the shortened labels of
+    `costmap.LOCAL_FLEET` are still distinct, so a future install that would alias
+    another row fails rather than silently drawing two models under one name.
+    """
+    for suf in QUANT_SUFFIXES:
+        if label.endswith(suf):
+            short = label[: -len(suf)]
+            # "...-OBLITERATED-OptiQ" keeps the variant word; only the bit-width goes.
+            return short or label
+    return label
+
+
+def load_plans(fleet, path=PLAN_PRICING):
+    """Resolve each plan entry against its anchor's AA cost. An absent file draws none.
+
+    Returns (plan, anchor, x, x_lo, x_hi). x = API $/task x plan price / API-equivalent
+    monthly spend; a LARGER spend is a SMALLER effective cost, so the range flips.
+    """
+    if not path.exists():
+        return []
+    out = []
+    by_aa = {p.aa_name: p for p in fleet if p.aa_name}
+    for pl in json.loads(path.read_text())["plans"]:
+        a = by_aa.get(pl["anchor_aa_name"])
+        if a is None or not a.x:
+            raise KeyError(f"{pl['label']!r} anchors to {pl['anchor_aa_name']!r}, "
+                           "which is not in the fleet; refusing to place it by hand")
+        price = float(pl["plan_usd_per_month"])
+        lo, hi = sorted(a.x * price / float(v) for v in pl["api_equiv_range"])
+        out.append((pl, a, a.x * price / float(pl["api_equiv_usd_per_month"]), lo, hi))
+    return out
 
 
 # --------------------------------------------------------------------- scales --
@@ -223,6 +423,15 @@ def mark(cx: float, cy: float, shape: str, colour: str, tier: str,
         a = r * 1.15
         return (f'<polygon points="{cx:.1f},{cy - a:.1f} {cx + a:.1f},{cy:.1f} '
                 f'{cx:.1f},{cy + a:.1f} {cx - a:.1f},{cy:.1f}" {common}/>')
+    if shape == "star":
+        # A DERIVED point: plan price over API-equivalent spend. Its own glyph so it
+        # cannot be read as a model AA measured.
+        pts = []
+        for i in range(10):
+            rr = r * 1.35 if i % 2 == 0 else r * 0.58
+            a = math.pi / 2 + i * math.pi / 5
+            pts.append(f"{cx + rr * math.cos(a):.1f},{cy - rr * math.sin(a):.1f}")
+        return f'<polygon points="{" ".join(pts)}" {common}/>'
     if shape == "cross":
         # The frontier we cannot reach. Diamond moved to the both-ways group, and
         # an x-shape reads as "not available" rather than as another category.
@@ -252,6 +461,7 @@ def place_labels(items, sy_top, sy_bot, reserved=()):
     # can land squarely on someone else's dot -- a grey frontier label sat on the
     # Fable marker, which reads as a rendering bug rather than a tight fit.
     placed: list[tuple[float, float, float, float]] = list(reserved)
+    protected: set[tuple[float, float, float, float]] = set()
     out = []
 
     def free(box):
@@ -266,7 +476,10 @@ def place_labels(items, sy_top, sy_bot, reserved=()):
     # label of a model the chart exists to show.
     for prio, cx, cy, text, colour, bar_lo, bar_hi, cls in sorted(
             items, key=lambda t: (t[0], t[2])):
-        w = {"lb": 6.35, "reflbl": 7.0}.get(cls, 5.8) * len(text) + 6
+        # `lbr` (an effort rung) is 9px mono against `lb`'s 10.5, so it must not be
+        # measured at the default 5.8 px/char -- 81 of them overstated by 5% each is
+        # 81 boxes claiming room they do not need, which moves other labels for nothing.
+        w = {"lb": 6.35, "reflbl": 7.0, "lbr": 5.45}.get(cls, 5.8) * len(text) + 6
         # 16, not 13: bar boxes are now reserved (including this point's own), and
         # 16 clears its cap given the 9px pad in free().
         rx, lx = bar_hi + 16, bar_lo - 16 - w
@@ -279,8 +492,35 @@ def place_labels(items, sy_top, sy_bot, reserved=()):
         ladder = (0, -12, 12, -24, 24, -36, 36, -48, 48, -62, 62,
                   -76, 76, -92, 92, -110, 110, -130, 130, -152, 152,
                   -176, 176, -202, 202, -230, 230)
+        # A rung label (`lbr`) is 9px against `lb`'s 10.5 and sits ON a ladder line
+        # whose own segments are reserved, so the 12px first step steps straight over
+        # every gap its smaller box would have fitted. Extra rows at 6-84px, for that
+        # class only, so the other 60-odd labels keep the exact candidate order they
+        # were tuned on. MEASURED: this is what takes the Fable rung labels from 2
+        # collisions on chart 07 to 0; without it the denser rows are not available
+        # and the least-overlap fallback below has to settle for an overlap.
+        if cls == "lbr":
+            ladder = tuple(sorted(set(ladder) | {-6, 6, -9, 9, -16, 16, -20, 20,
+                                                 -28, 28, -32, 32, -42, 42,
+                                                 -55, 55, -68, 68, -84, 84},
+                                  key=lambda d: (abs(d), d)))
         inward = [(lx, cy + 3.6 + dy, "end") for dy in ladder]
         outward = [(rx, cy + 3.6 + dy, "start") for dy in ladder]
+        # CENTRED slots, directly above and below the marker. Needed for a point whose
+        # label is wider than the gap to the plot edge: a left-edge point has NO legal
+        # inward slot (`lx` lands at negative x and every inward candidate is rejected
+        # out of hand), so a blocked outward row sent it down the whole ladder.
+        # Measured 2026-11-05: that is how `K2-Horizon-MoVA-36B-A4B-8bit` -- the
+        # best-scoring model on this machine -- ended up 177px from its own marker with
+        # the longest leader line of anything we own, which the owner read as the model
+        # being absent from the chart. A label 14px above its triangle needs no leader
+        # at all.
+        # CLAMPED into the plot, not merely centred: a centred slot for a 152px label
+        # on a marker 23px from the left edge still starts at x=51 and is rejected by
+        # the same x-bound test. Clamping keeps the row and gives up only the exact
+        # centring, which no reader is measuring.
+        centred = [(min(max(cx - w / 2, L - 2), W - 6 - w), cy + 3.6 + dy, "start")
+                   for dy in (-15, 17, -27, 29)]
         if far_right:
             # 🔴 ALL inward slots before ANY outward one. Interleaving them by `dy`
             # was the defect: an outward slot 12px up outranked an inward slot 12px
@@ -291,7 +531,37 @@ def place_labels(items, sy_top, sy_bot, reserved=()):
             cands = inward + outward
         else:
             cands = [c for pair in zip(outward, inward) for c in pair]
+        # Tried after the first few same-row slots (so an uncluttered point still
+        # labels beside its marker, which reads best) but BEFORE the long descent.
+        cands = cands[:6] + centred + cands[6:]
+        if cls == "lbr":
+            # Rows slid 30-90px along x, tried only after every on-axis row failed. A
+            # rung sits ON its ladder's polyline, whose segments are reserved, so the
+            # rows directly beside the dot can all be blocked while a row one label-
+            # width along is clear. MEASURED 2026-11-25: without these the time chart's
+            # `Claude Fable 5.2 · medium` fell back onto `Claude Fable 5.1`.
+            cands += [(tx + sx_, ty, a) for sx_ in (30, -30, 60, -60, 90, -90)
+                      for tx, ty, a in (inward + outward)]
+            # Then outward rows up to 300px along, for the crowded top-left of the time
+            # chart where every nearer row is taken; the leader line carries the link.
+            cands += [(tx + sx_, ty, a) for sx_ in (120, 160, 200, 250, 300)
+                      for tx, ty, a in outward[:9]]
+        # 🔴 MEASURED 2026-11-17, and recorded here because it looks like the K2
+        # Horizon defect above and is NOT the same thing. `Inkling 2 Small (free)`
+        # is pinned at x=0 (an unpriced point, see `costmap.ONPREM_BILLED_USD_PER_TASK`)
+        # and takes a 203px leader. That is not the placer giving up early: a grid
+        # search over the whole plot, at four label widths from 82px to 146px, found
+        # NO free slot nearer than 202px in y -- the left-edge column is solid with
+        # the local cluster's markers and the frontier polyline's own reservation
+        # boxes, which are deliberate. Shortening the text does not help and neither
+        # does extending the centred ladder; both were tried and measured. The leader
+        # line is the mechanism for exactly this case. Do not "fix" it by widening
+        # these candidate lists without first re-running that search, or the cost is
+        # 28 other labels moving for nothing.
+
         chosen = None
+        # The best REJECTED candidate, by overlapped area. See the fallback below.
+        least = None
         for tx, ty, anchor in cands:
             # +6, not +26: the x tick numbers sit just below the axis and are not
             # in the collision list, so the old slack was one data change from a
@@ -307,11 +577,51 @@ def place_labels(items, sy_top, sy_bot, reserved=()):
             box = (tx, ty - 12, tx + w, ty + 5) if cls == "reflbl" else (tx, ty - 9, tx + w, ty + 3)
             if free(box):
                 placed.append(box)
+                if cls == "lbr":
+                    protected.add(box)
                 chosen = (tx, ty, anchor)
                 break
+            # Not free — but remember how badly. Area, not a count: a 4px clip of one
+            # neighbour is a tight fit, two labels sharing 900px² is unreadable, and a
+            # pair count cannot tell them apart.
+            # A rung label (`lbr`, the Fable effort curve) counts 1000x for any OTHER
+            # class (a rung's own fallback stays unweighted, or it trades a rung for a
+            # fleet label such as `Claude Fable 5.1`): a context label forced into the fallback must land on anything before it lands on
+            # the curve the chart exists to carry. MEASURED 2026-11-25: unweighted, the
+            # watched `DeepSeek V4.1 Flash 1017 · high` fell back 127px up onto
+            # `Claude Fable 5.2 · low` (tests/test_rung_labels.py).
+            area = sum(max(0.0, min(box[2], q[2]) - max(box[0], q[0]))
+                       * max(0.0, min(box[3], q[3]) - max(box[1], q[1]))
+                       * (1000.0 if q in protected and cls != "lbr" else 1.0)
+                       for q in placed)
+            if least is None or area < least[0]:
+                least = (area, (tx, ty, anchor), box)
         if chosen is None:
-            chosen = (rx, cy + 3.6, "start")
-            placed.append((chosen[0], chosen[1] - 9, chosen[0] + w, chosen[1] + 3))
+            # 🔴 THE LEAST-OVERLAPPED LEGAL SLOT, not the marker's own row.
+            #
+            # The old fallback drew the label at `(bar_hi + 16, cy + 3.6)` whatever was
+            # already there — the one position guaranteed to be occupied, since the
+            # first candidate tried IS that position and it was rejected. MEASURED
+            # 2026-11-18: 50 labels took that fallback on chart 06 and it is where
+            # essentially all of the chart's label collisions came from. Choosing the
+            # least-overlapped candidate instead, with no other change, took
+            # overlapping label pairs from 53 to 32 on chart 06 and 23 to 11 on chart
+            # 07 — a bigger improvement than any of the label-scope options that were
+            # tried, and it is why adding ten rung labels still lands below the base.
+            #
+            # Every candidate here already passed the plot-bounds tests, so this can
+            # only pick a slot inside the axes. `least` is None only when the candidate
+            # list was wholly out of bounds (a point against an edge with a label wider
+            # than the plot); that case keeps the old in-place behaviour, because a
+            # label drawn off-canvas is worse than one drawn over a neighbour.
+            if least is not None:
+                chosen, box = least[1], least[2]
+            else:
+                chosen = (rx, cy + 3.6, "start")
+                box = (chosen[0], chosen[1] - 9, chosen[0] + w, chosen[1] + 3)
+            placed.append(box)
+            if cls == "lbr":
+                protected.add(box)
         tx, ty, anchor = chosen
         ax = tx if anchor == "start" else tx + w
         # Attach a leader to the BAR END the label sits next to, not to the
@@ -324,7 +634,7 @@ def place_labels(items, sy_top, sy_bot, reserved=()):
 # ---------------------------------------------------------------------- build --
 
 def build(published, fleet, frontier, ladders, watch, summary, spec,
-          spot=None) -> str:
+          spot=None, plans=()) -> str:
     spot = spot or {}
     sx, sy, xlo, xhi, ytop = make_scales(published, fleet)
     # Both the fleet and the named frontier come out of the background cloud, or
@@ -335,11 +645,23 @@ def build(published, fleet, frontier, ladders, watch, summary, spec,
                 | {p.label for p in watch}
                 | {p.label for v in spot.values() for p in v})
     parts: list[str] = []
+    # Index generations. A v4 score and a v5 score are different measurements and
+    # the redefinition moved every shared row DOWN, so a carried-forward v4 point
+    # sits falsely HIGH beside a v5 one. Off-generation points are kept (dropping a
+    # model we can reach would be worse) but drawn faded and labelled in the tooltip.
+    cur_ver = C.current_index_version(list(published) + list(fleet))
+    n_off = sum(1 for p in fleet if C.off_generation(p, cur_ver))
 
+    # The x measure is named from the axis spec, not hardcoded: this label said "USD
+    # cost per task" on the TIME chart, so a screen reader was told the time chart was
+    # a cost chart.
+    vfmt, vbare = spec["vfmt"], spec["vbare"]
     parts.append(f'<svg viewBox="0 0 {W} {H}" role="img" aria-label="'
-                 'Artificial Analysis Intelligence Index against USD cost per '
-                 'task, with the models reachable on the enterprise gateway, outside it and on '
-                 'this machine highlighted and all other models faded">')
+                 'Artificial Analysis Intelligence Index against '
+                 f'{esc(spec["aria"])}'
+                 ', with the models reachable on the enterprise gateway, outside it, on an '
+                 'on-prem shared service and on this machine highlighted and all other '
+                 'models faded">')
 
     # grid + axes
     for v in range(0, int(ytop) + 1, 10):
@@ -399,10 +721,13 @@ def build(published, fleet, frontier, ladders, watch, summary, spec,
         if beyond:
             offscale += 1
         cx = min(sx(p.x), PX1 - 1)
+        off = C.off_generation(p, cur_ver)
+        cls = " ".join(c for c, on in (("offscale", beyond), ("offgen", off)) if on)
         parts.append(f'<circle cx="{cx:.1f}" cy="{sy(p.y):.1f}" r="4.2"'
-                     + (' class="offscale"' if beyond else '')
-                     + f'><title>{esc(p.label)}\nindex {p.y:.1f} · ${p.x:,.2f}/task'
+                     + (f' class="{cls}"' if cls else '')
+                     + f'><title>{esc(p.label)}\nindex {p.y:.1f} · {vfmt(p.x, 2)}'
                      + ('\n⟶ beyond the axis, clamped to the edge' if beyond else '')
+                     + (f'\nindex {p.index_version}, not {cur_ver}: not comparable' if off else '')
                      + '</title></circle>')
     parts.append('</g>')
 
@@ -412,7 +737,7 @@ def build(published, fleet, frontier, ladders, watch, summary, spec,
     for p in watch:
         cx, cy = sx(p.x), sy(p.y)
         parts.append(
-            f'<g><title>{esc(p.label)}\nindex {p.y:.1f} · ${p.x:,.3f}/task\n'
+            f'<g><title>{esc(p.label)}\nindex {p.y:.1f} · {vfmt(p.x, 3)}\n'
             f'watched, not available to us</title>'
             f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="4.0"/></g>')
         label_items.append((2, cx, cy, short_name(p.label), FRONTIER_COLOUR,
@@ -427,7 +752,7 @@ def build(published, fleet, frontier, ladders, watch, summary, spec,
         for p in pts:
             cx, cy = sx(p.x), sy(p.y)
             parts.append(
-                f'<g><title>{esc(p.label)}\nindex {p.y:.1f} · ${p.x:,.3f}/task\n'
+                f'<g><title>{esc(p.label)}\nindex {p.y:.1f} · {vfmt(p.x, 3)}\n'
                 f'latest {esc(vendor)}, not available to us</title>'
                 f'{mark(cx, cy, "cross", colour, C.MEASURED, r=5.0)}</g>')
             label_items.append((1, cx, cy, short_name(p.label), colour,
@@ -441,7 +766,7 @@ def build(published, fleet, frontier, ladders, watch, summary, spec,
     for p in frontier:
         cx, cy = sx(p.x), sy(p.y)
         parts.append(
-            f'<g><title>{esc(p.label)}\nindex {p.y:.1f} · ${p.x:,.4f}/task\n'
+            f'<g><title>{esc(p.label)}\nindex {p.y:.1f} · {vfmt(p.x, 4)}\n'
             f'on the frontier — the best score available at this price</title>'
             f'{mark(cx, cy, "cross", FRONTIER_COLOUR, C.MEASURED, r=4.6)}</g>')
         label_items.append((1, cx, cy, short_name(p.label), FRONTIER_COLOUR,
@@ -470,14 +795,32 @@ def build(published, fleet, frontier, ladders, watch, summary, spec,
                 t = i / 6
                 marker_boxes.append((ax + (bx - ax) * t - 3, ay + (by - ay) * t - 3,
                                      ax + (bx - ax) * t + 3, ay + (by - ay) * t + 3))
+        label_rungs = (rungs[0].group in RUNG_LABEL_GROUPS
+                       and (not RUNG_LABEL_LINES
+                            or any(re.search(pat, lbl) for pat in RUNG_LABEL_LINES)))
         for r in rungs:
             rx, ry = sx(r.x), sy(r.y)
             parts.append(
                 f'<g class="rung"><title>{esc(short_name(r.label))}\n'
-                f'index {r.y:.1f} · ${r.x:,.3f}/task\n'
+                f'index {r.y:.1f} · {vfmt(r.x, 3)}\n'
                 f'same model as {esc(lbl)}, cheaper effort setting</title>'
                 f'<circle cx="{rx:.1f}" cy="{ry:.1f}" r="2.6" fill="{colour}"/></g>')
             marker_boxes.append((rx - 3.5, ry - 3.5, rx + 3.5, ry + 3.5))
+            # A VISIBLE effort label, not only the tooltip above (see
+            # RUNG_LABEL_GROUPS for the deleted-Slack-post reason).
+            #
+            # Priority 0.8: AFTER our routed fleet and its "best local" tags, which
+            # keep every position they had, and BEFORE the grey frontier and the
+            # watched cloud, which are context. A rung is ours; it is just not the
+            # setting we route. Adding 81 labels at fleet priority would have let an
+            # unrouted rung displace the label of the model it is a rung OF.
+            #
+            # Anchored on the rung dot with no bar extent (a rung carries no
+            # uncertainty: it is one measured AA row), so `place_labels` treats
+            # bar_lo == bar_hi == rx and labels beside the dot.
+            if label_rungs:
+                label_items.append((0.8, rx, ry, rung_label(r.label), colour,
+                                    rx, rx, "lbr"))
     parts.append('</g>')
 
     # --- foreground
@@ -485,13 +828,33 @@ def build(published, fleet, frontier, ladders, watch, summary, spec,
     for p in sorted(fleet, key=lambda p: p.group):
         colour, shape, _ = GROUP_STYLE[p.group]
         cx, cy = sx(p.x), sy(p.y)
+        off_gen = C.off_generation(p, cur_ver)
 
+        # `basis` is written by `costmap` for the COST axis ("x is electricity +
+        # amortised hardware ..."), so on the time chart it describes a quantity this
+        # tooltip is not showing. Say which axis it belongs to rather than reprinting
+        # it as if it explained the number above.
+        basis = p.basis
+        if spec.get("aria") != AXES["cost"]["aria"] and basis.startswith("x is "):
+            basis = "cost basis (see the cost chart): " + basis[5:]
+        # An unpriced point has no position on THIS axis, so the tooltip must not
+        # print one. `vfmt` would read "$0.0000/task", which is our invoice and not a
+        # cost per task, and a reader comparing it with the dot beside it would be
+        # comparing a price with the absence of one.
         tip = (f"{p.label}\nindex {p.y:.1f}"
                + (f" (range {p.y_lo:.1f}–{p.y_hi:.1f})" if p.has_y_range else "")
-               + f"\n${p.x:,.4f}/task"
-               + (f" (range ${p.x_lo:,.4f}–${p.x_hi:,.4f})" if p.has_x_range else "")
-               + f"\n{p.tier.replace('_', ' ')}: {p.basis}")
-        parts.append(f'<g><title>{esc(tip)}</title>')
+               + ("\nNO COST POSITION: free to us, so this mark sits on the axis "
+                  "origin and is left out of every price comparison on this chart"
+                  if p.x_unpriced else
+                  f"\n{vfmt(p.x, 4)}"
+                  + (f" (range {vbare(p.x_lo, 4)}–{vbare(p.x_hi, 4)})"
+                     if p.has_x_range else ""))
+               + f"\n{p.tier.replace('_', ' ')}: {basis}"
+               + (f"\nINDEX {p.index_version}, not {cur_ver}: this score is on an "
+                  "older scale and reads high against current-index points"
+                  if off_gen else ""))
+        parts.append(f'<g{" class=offgen" if off_gen else ""}>'
+                     f'<title>{esc(tip)}</title>')
 
         if p.has_x_range:
             x0, x1 = sx(p.x_lo), sx(p.x_hi)
@@ -546,9 +909,20 @@ def build(published, fleet, frontier, ladders, watch, summary, spec,
         # NOT applied to local models either -- both Qwen3.8 copies share one AA
         # row, so the AA name would collapse 8bit and 4bit together and lose the
         # quantisation, which is the entire distinction between them.
-        text = p.label
+        # An installed model drops its quantisation suffix (`fleet_label`): the
+        # full id is in the tooltip, and the long form was costing our own models
+        # the collision search. The variant word stays, so the two Qwen3.8 copies
+        # remain distinct names.
+        text = fleet_label(p.label) if p.group == C.LOCAL else p.label
         if p.group != C.LOCAL and p.aa_name and _base(p.aa_name) in twinned:
             text = short_name(p.aa_name)
+        if p.x_unpriced:
+            # ON THE CHART, not only in the tooltip. This mark sits hard against the
+            # axis origin, which is the one position a reader is entitled to read as
+            # "cheapest on the page". The suffix says it is not on the axis at all;
+            # the keyed caveat below the plot says why. Four characters, because the
+            # label placer is tightest exactly where this point lands.
+            text += " (free)"
         label_items.append((0, cx, cy, text, colour, bar_lo, bar_hi, "lb"))
         marker_boxes.append((cx - 7.5, cy - 7.5, cx + 7.5, cy + 7.5))
         # Reserve the BARS too. A label may not sit on another model's interval:
@@ -561,6 +935,33 @@ def build(published, fleet, frontier, ladders, watch, summary, spec,
         elif p.has_y_range:
             marker_boxes.append((cx - 4.5, sy(p.y_hi) - 4, cx + 4.5,
                                  sy(p.y_lo) + 4))
+    parts.append('</g>')
+
+    # --- plan-priced "Personal" points: same y as the API anchor, x scaled by the plan.
+    # Derived, so drawn hollow-dashed (our estimate) as a star, with a faint connector
+    # back to the API point and a bar over the full-use range.
+    parts.append('<g class="plan">')
+    for pl, a, x, xlo, xhi in plans:
+        colour = GROUP_STYLE[a.group][0]
+        ax_, cx, cy = sx(a.x), sx(x), sy(a.y)
+        x0, x1 = sx(xlo), sx(xhi)
+        tip = (f"{pl['label']}\nindex {a.y:.1f} (same as the API row)\n"
+               f"${x:,.3f}/task (full-use range ${xlo:,.3f}–${xhi:,.3f})\n"
+               f"DERIVED: API ${a.x:,.2f}/task × ${pl['plan_usd_per_month']:.0f}/mo "
+               f"{pl['plan']} ÷ ${pl['api_equiv_usd_per_month']:,}/mo API-equivalent\n"
+               f"{pl['evidence']}")
+        parts.append(f'<g><title>{esc(tip)}</title>'
+                     f'<line x1="{cx:.1f}" y1="{cy:.1f}" x2="{ax_:.1f}" y2="{cy:.1f}" '
+                     f'class="planlink" stroke="{colour}"/>'
+                     f'<line x1="{x0:.1f}" y1="{cy:.1f}" x2="{x1:.1f}" y2="{cy:.1f}" '
+                     f'class="bar" stroke="{colour}"/>'
+                     + "".join(f'<line x1="{xe:.1f}" y1="{cy - 3.5:.1f}" x2="{xe:.1f}" '
+                               f'y2="{cy + 3.5:.1f}" class="bar" stroke="{colour}"/>'
+                               for xe in (x0, x1))
+                     + mark(cx, cy, "star", colour, C.MEASURED, r=6.5) + '</g>')
+        label_items.append((0, cx, cy, pl["label"], colour, x0, x1, "lb"))
+        marker_boxes.append((cx - 8, cy - 8, cx + 8, cy + 8))
+        marker_boxes.append((x0 - 4, cy - 4.5, x1 + 4, cy + 4.5))
     parts.append('</g>')
 
     # Owner, 2026-10-16: whole-width "best local" rules were too noisy. Each best model
@@ -579,6 +980,39 @@ def build(published, fleet, frontier, ladders, watch, summary, spec,
         # the axis, and a tag at its far end points at nothing.
         label_items.append((0.5, cx, sy(p.y), f"best local ({tag}) {p.y:.1f}",
                             "#fff", cx + 6, cx + 6, "reflbl"))
+
+    # Owner, 2026-11-07: a SECOND bright-white label for the best local and best overall
+    # model, flush right at the plot edge at the model's own Y. Same face as `reflbl`.
+    # Drawn after placement on purpose: the existing labels must not move. Best overall
+    # is taken over everything plotted; best local over installed models (the same pick
+    # as the "best local (current)" tag). A model that is both gets one label.
+    _allp = [p for p in list(published) + list(fleet) + list(watch) + list(frontier)
+             if p.y is not None]
+    _bo = max(_allp, key=lambda p: p.y, default=None)
+    _bl = _best[C.LOCAL]
+    _edge = []
+    if _bo is not None and _bl is not None and _bl.y >= _bo.y:
+        _edge.append((_bl, f"best local and best overall"))
+    else:
+        if _bl is not None:
+            _edge.append((_bl, "best local"))
+        if _bo is not None:
+            _edge.append((_bo, "best overall"))
+    for p, what in (_edge if spec.get("aria") == AXES["cost"]["aria"] else ()):
+        gen = ("" if not C.off_generation(p, cur_ver)
+               else " (index " + (p.index_version if p.index_version not in ("", "unknown", None) else "unstamped") + ")")
+        nm = fleet_label(p.label) if p.group == C.LOCAL else p.label
+        yy = sy(p.y)
+        _txt = f"{nm} \u00b7 {what} {p.y:.1f}{gen}"
+        parts.append(f'<line x1="{PX1 - 8:.1f}" y1="{yy:.1f}" x2="{PX1:.1f}" y2="{yy:.1f}" '
+                     f'class="edgelead"/>')
+        parts.append(f'<text x="{PX1 - 12:.1f}" y="{yy + 4:.1f}" class="edgelbl" '
+                     f'text-anchor="end">{esc(_txt)}</text>')
+        # RESERVED, so the placer keeps rung labels out from under it. Unreserved, the
+        # 2026-11-25 AA refresh moved Fable 5.2 Max from 64.56 to 64.77 and this tag
+        # landed on `Claude Fable 5.2 · xhigh` (tests/test_rung_labels.py caught it).
+        # 7.0 px/char is the `edgelbl` width the test measures with.
+        marker_boxes.append((PX1 - 12 - 7.0 * len(_txt) - 4, yy - 9, PX1, yy + 6))
 
     for ax, ty, anchor, text, colour, attach, cy, cls in place_labels(
             label_items, PY0, PY1, reserved=marker_boxes):
@@ -615,7 +1049,8 @@ def build(published, fleet, frontier, ladders, watch, summary, spec,
                  f'retrieved {C.corpus_date()}</text>')
     parts.append(legend_svg(PX1 - 452, PY1 - 96,
                             present={p.group for p in fleet},
-                            vendors=[v for v, pts in spot.items() if pts]))
+                            vendors=[v for v, pts in spot.items() if pts],
+                            plans=bool(plans), offgen=n_off, cur_ver=cur_ver))
     # Direction-of-good markers at the far end of each axis, so which way is worse
     # needs no caption.
     parts.append(f'<text x="{PX1 + 14:.0f}" y="{PY1 + 12:.0f}" '
@@ -665,6 +1100,7 @@ def prose(summary, published, frontier, fleet, ladders, watch,
                 (C.GATEWAY, "gateway-only"), (C.BOTH, "both"),
                 (C.OUTSIDE, "paid outside"), (C.LOCAL, "local installed"),
                 (C.LOCAL_CANDIDATE, "could install"),
+                (C.ONPREM, "on-prem (free, unpriced)"),
                 (C.ONPREM_SOON, "Coming soon"))
             if s["n_by_group"].get(g))
         + f' &nbsp;·&nbsp; {len(frontier)} unreachable'
@@ -690,9 +1126,14 @@ def prose(summary, published, frontier, fleet, ladders, watch,
     # purchasable rung, not just each model's flagship.
     best_local = max((p for p in fleet if p.group == C.LOCAL),
                      key=lambda p: p.y, default=None)
+    # `x_unpriced` is the gate, not the group list. An on-prem model is REACHABLE (so
+    # `C.NOT_YET` does not exclude it, correctly) and MEASURED on y, so it would have
+    # entered this comparison at $0.00 and won the "cheaper AND better" claim outright
+    # against our best local model -- a sentence about a price nobody was ever quoted.
+    # Nothing can be "1.5x cheaper" than something that was never priced.
     buyable = [p for p in fleet if p.group not in (C.LOCAL, *C.NOT_YET)
-               and p.tier == C.MEASURED]
-    buyable += [r for v in ladders.values() for r in v]
+               and p.tier == C.MEASURED and not p.x_unpriced]
+    buyable += [r for v in ladders.values() for r in v if not r.x_unpriced]
     # DOMINATING option: meaningfully cheaper AND better, picked for the largest
     # score advantage rather than the lowest price.
     #
@@ -733,9 +1174,9 @@ def prose(summary, published, frontier, fleet, ladders, watch,
 
 CSS = """
 :root{--s:#fcfcfb;--ink:#0b0b0b;--ink2:#52514e;--mut:#898781;--mut2:#6f6d68;--line:rgba(137,135,129,.32);
-  --g-gw:#1f6fb4;--g-both:#1b7837;--g-out:#9a6a00;--g-loc:#6a3d9a;--g-hpc:#b0306a;--v-ds:#00838f}
+  --g-gw:#1f6fb4;--g-both:#1b7837;--g-out:#9a6a00;--g-loc:#6a3d9a;--g-hpc:#b0306a;--g-onp:#b82418;--v-ds:#00838f}
 @media(prefers-color-scheme:dark){:root{--s:#1a1a19;--ink:#fff;--ink2:#c3c2b7;--mut:#8f8d86;--mut2:#a9a7a0;--line:rgba(160,158,150,.3);
-  --g-gw:#5fa8e8;--g-both:#4caf6d;--g-out:#e0a33c;--g-loc:#b088e0;--g-hpc:#f07aa8;--v-ds:#4dd0e1}}
+  --g-gw:#5fa8e8;--g-both:#4caf6d;--g-out:#e0a33c;--g-loc:#b088e0;--g-hpc:#f07aa8;--g-onp:#ff7055;--v-ds:#4dd0e1}}
 *{box-sizing:border-box}
 body{background:var(--s);color:var(--ink);font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;margin:0;padding:12px 18px 16px;max-width:1320px}
 h1{font:700 32px/1.15 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;margin:0 0 2px;letter-spacing:-.02em}
@@ -768,6 +1209,8 @@ svg{width:100%;height:auto;overflow:visible;display:block;margin:0}
 .frontlbl{font:italic 15px sans-serif;fill:var(--mut2)}
 .reflbl{font:600 12px sans-serif;fill:#fff}
 .reflead{stroke:#fff;stroke-width:1;opacity:.8}
+.edgelbl{font:600 12px sans-serif;fill:#fff;paint-order:stroke;stroke:#111;stroke-width:3px}
+.edgelead{stroke:#fff;stroke-width:1.5}
 @media(prefers-color-scheme:light){.reflbl{fill:#111}.reflead{stroke:#111}}
 .bar{stroke-width:1.5;opacity:.6;stroke-linecap:round}
 .ybar{stroke-width:1.2;opacity:.6;stroke-linecap:round}
@@ -777,9 +1220,18 @@ svg{width:100%;height:auto;overflow:visible;display:block;margin:0}
    largest saving on the chart lives. */
 .ladder{fill:none;stroke-width:1.1;opacity:.45}
 .rung{opacity:.5}
+.offgen{opacity:.35}
 .lead{stroke-width:.8;opacity:.42}
+.planlink{stroke-width:1;opacity:.35;stroke-dasharray:2 3}
 .leadf{opacity:.26}
 .lb{font:600 10.5px ui-monospace,Menlo,monospace;paint-order:stroke;stroke:var(--s);stroke-width:3.6px}
+/* An effort rung's own name. Same hue as its ladder (set inline, per group) so a
+   rung label reads as belonging to its polyline, but one step down in size and
+   weight from `.lb`: the rung is a setting we can buy, not the one we route, and
+   at full weight they would shout over the models the chart is actually about.
+   Opacity is .78, not the rung dot's .5 -- a dot may recede, text that cannot be
+   read is not a label. */
+.lbr{font:400 9px ui-monospace,Menlo,monospace;paint-order:stroke;stroke:var(--s);stroke-width:3px;opacity:.78}
 /* The frontier we are not on: named so it can be read, recessive so it never
    competes with our own fleet. Lighter weight, smaller, and semi-transparent. */
 .lbf{font:400 9.5px ui-monospace,Menlo,monospace;paint-order:stroke;stroke:var(--s);stroke-width:3.2px;fill:var(--mut2)}
@@ -796,7 +1248,7 @@ svg{width:100%;height:auto;overflow:visible;display:block;margin:0}
 
 
 def legend_svg(x: float, y: float, present=frozenset(GROUP_STYLE),
-               vendors=()) -> str:
+               vendors=(), plans=False, offgen=0, cur_ver=None) -> str:
     """The key, drawn INSIDE the plot in its empty upper-left corner.
 
     That corner is structurally empty -- nothing is both cheap and clever, so no
@@ -872,11 +1324,22 @@ def legend_svg(x: float, y: float, present=frozenset(GROUP_STYLE),
                f'y2="{yy + 3:.1f}" class="cut" stroke="var(--ink2)"/>')
     out.append(f'<text x="{cx3 + 11:.0f}" y="{yy + 3.4:.1f}" class="kt">'
                f'4-bit haircut</text>')
+    if plans:
+        yy = 3 * dy
+        out.append(mark(cx3, yy, "star", "var(--ink2)", C.MEASURED, r=4.0))
+        out.append(f'<text x="{cx3 + 11:.0f}" y="{yy + 3.4:.1f}" class="kt">'
+                   f'plan-priced (Personal)</text>')
+    if offgen:
+        yy = (4 if plans else 3) * dy
+        out.append(f'<circle cx="{cx3:.0f}" cy="{yy:.1f}" r="4.0" fill="none" '
+                   f'stroke="var(--ink2)" stroke-width="1.6" opacity=".35"/>')
+        out.append(f'<text x="{cx3 + 11:.0f}" y="{yy + 3.4:.1f}" class="kt">'
+                   f'faded = not index {esc(cur_ver)}</text>')
     out.append('</g>')
     return "".join(out)
 
 
-def notes(summary) -> str:
+def notes(summary, plans=(), axis="cost") -> str:
     """The caveats, KEYED to the element each one explains.
 
     Kept visible rather than folded into a <details>: making the honesty opt-in is
@@ -902,6 +1365,17 @@ def notes(summary) -> str:
          f'{C.PREFILL_MULTIPLIER[0]:.0f}–{C.PREFILL_MULTIPLIER[1]:.0f}× to admit '
          f'it.'),
         ("Nova", "priced from a list, never billed."),
+    ]
+    if s.get("n_unpriced"):
+        items.append((
+            "On-prem (free)",
+            f'{s["n_unpriced"]} mark(s) sit at the axis origin because they have '
+            f'<em>no</em> cost position, not because they are the cheapest. The '
+            f'service is free to us, and its real cost — someone else\'s capital '
+            f'spend on shared GPUs, at a price, lifetime and duty cycle we cannot '
+            f'see — is not estimable from here, so nothing was invented. They are '
+            f'excluded from every price comparison on this page.'))
+    items += [
         ("Sonnet 4.5",
          "absent from AA; placed by mapping its human-preference score onto this "
          "index. The two sources disagree on ordering there — hence the wide bars."),
@@ -911,12 +1385,34 @@ def notes(summary) -> str:
          f'figure is under 1%, so those four draw no pair.'),
         ("&ldquo;Flagship&rdquo;", "highest published effort per model."),
     ]
+    if plans:
+        by_plan = {}
+        for pl, a, x, xlo, xhi in plans:
+            by_plan.setdefault((pl["plan"], pl["plan_usd_per_month"],
+                                pl["api_equiv_usd_per_month"], tuple(pl["api_equiv_range"])),
+                               []).append(pl)
+        txt = "; ".join(
+            f'{k[0]} ${k[1]:.0f}/mo against ${k[2]:,}/mo API-equivalent at full use '
+            f'(bar ${k[3][0]:,}–${k[3][1]:,})' for k in by_plan)
+        if axis == "cost":
+            items.append(("&#9733; Personal",
+                          f'<em>derived</em>, not measured: API $/task × plan price ÷ '
+                          f'API-equivalent spend. {esc(txt)}. Claude figures are community '
+                          f'measurements taken mostly on Opus, so Sonnet may stretch further; '
+                          f'the OpenAI figure is our derivation from pre-doubling community '
+                          f'logs plus OpenAI\'s 2026-10-29 "allowance doubled" notice, weaker '
+                          f'evidence than the Claude one. Light use costs more per task.'))
+        else:
+            items.append(("Personal plans",
+                          "a flat-rate plan changes cost per task, not time per task, so "
+                          "chart 07 carries no Personal points."))
     body = " &nbsp;".join(f"<b>{k}</b> — {v}" for k, v in items)
     return f'<p class=note><b>Weak spots, keyed to the chart.</b> {body}</p>'
 
 
-SUBTITLE = ("Every model we can reach \u2014 a managed gateway, paid "
-            "accounts, and local hardware \u2014 against the whole published field")
+SUBTITLE = ("Every model we can reach \u2014 a managed gateway, paid accounts, an "
+            "on-prem shared service, and local hardware \u2014 against the whole "
+            "published field")
 
 
 def main(argv: list[str]) -> int:
@@ -932,6 +1428,7 @@ def main(argv: list[str]) -> int:
     watch = C.watched(published, fleet, ladders)
     summary = C.fleet_summary(fleet)
     lede, take = prose(summary, published, frontier, fleet, ladders, watch, spot)
+    plans = load_plans(fleet)
 
     for key, spec in AXES.items():
         pub, flt, fro, wat, lad, sub, spt = (published, fleet, frontier, watch,
@@ -958,8 +1455,8 @@ def main(argv: list[str]) -> int:
             f"<h1>{esc(spec['title'])}</h1>\n<h2>{sub}</h2>\n"
             f"<p class=lede>{lede}</p>\n"
             f"<p class=take>{take}</p>\n"
-            f"{build(pub, flt, fro, lad, wat, summary, spec, spt)}\n"
-            f"{notes(summary)}\n")
+            f"{build(pub, flt, fro, lad, wat, summary, spec, spt, plans if key == 'cost' else ())}\n"
+            f"{notes(summary, plans, key)}\n")
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(doc)
         print(f"wrote {out.name} \u00b7 {len(pub)} published, {len(flt)} highlighted")

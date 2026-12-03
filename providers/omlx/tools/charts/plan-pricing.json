@@ -1,0 +1,22 @@
+{
+  "_what": "Flat-rate plan pricing drawn on chart 06 as derived 'Personal' points. NOT AA data and not a measurement of ours. Personal $/task = API $/task (AA, the anchor row) x plan price / API-equivalent monthly spend at full use.",
+  "_source": "StayCurrent data/field/max_plan_research.md and data/field/openai_plan_research.md (both researched 2026-11-05)",
+  "plans": [
+    {"label": "Claude Opus 5.5 (Personal)", "anchor_aa_name": "Claude Opus 5.5 (Max, Default Fallback)",
+     "plan": "Claude Ultra", "plan_usd_per_month": 200,
+     "api_equiv_usd_per_month": 6700, "api_equiv_range": [5300, 11700],
+     "evidence": "community measurements (Wokey n=18, 2026-10-26..11-02; SemiAnalysis 2026-10-05), mostly Opus traffic"},
+    {"label": "Claude Sonnet 5.5 (Personal)", "anchor_aa_name": "Claude Sonnet 5.5 (Max, Default Fallback)",
+     "plan": "Claude Ultra", "plan_usd_per_month": 200,
+     "api_equiv_usd_per_month": 6700, "api_equiv_range": [5300, 11700],
+     "evidence": "the Opus-measured figures applied to Sonnet; Sonnet may stretch further"},
+    {"label": "GPT-6 Astra (Personal)", "anchor_aa_name": "GPT-6 Astra (Max)",
+     "plan": "ChatGPT Pro 100", "plan_usd_per_month": 100,
+     "api_equiv_usd_per_month": 2200, "api_equiv_range": [1500, 3300],
+     "evidence": "our derivation: pre-doubling community logs x OpenAI's 2026-10-29 'allowance doubled' notice; no post-doubling measurement"},
+    {"label": "GPT-6.1 Sol (Personal)", "anchor_aa_name": "GPT-6.1 Sol (Max)",
+     "plan": "ChatGPT Pro 100", "plan_usd_per_month": 100,
+     "api_equiv_usd_per_month": 2200, "api_equiv_range": [1500, 3300],
+     "evidence": "our derivation: pre-doubling community logs x OpenAI's 2026-10-29 'allowance doubled' notice; no post-doubling measurement"}
+  ]
+}

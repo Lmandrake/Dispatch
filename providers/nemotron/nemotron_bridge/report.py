@@ -98,6 +98,12 @@ def build_scorecard(mdir: Path, reg: Registry) -> dict:
         "effective_rpm": rate.get("effective_rpm"),
         "rate_limited": rate.get("rate_limited"),
         "overall": scores.get("overall"),
+        # A judge outage is a fact about the JUDGE, not about this model (audit 2026-11-17). Before
+        # these fields a dead judge wrote 0/10 into `overall` and nothing recorded why, so the
+        # leaderboard demoted a healthy model with no trace.
+        "n_scored": scores.get("n_scored"),
+        "n_unscored": scores.get("n_unscored"),
+        "judge_unreachable": scores.get("judge_unreachable"),
         "category_avg": scores.get("category_avg", {}),
         "tier": tier,
         "tier_confidence": scores.get("tier_confidence"),
@@ -135,7 +141,7 @@ def build_scorecard(mdir: Path, reg: Registry) -> dict:
 | Available for real work | {'yes' if card['available'] else 'NO — errored on most tasks'} |
 
 ## Quality (0–10, judged)
-**Overall: {_fmt(card['overall'])}/10**{'  _(scores unreliable — model errored)_' if not card['available'] else ''}
+**Overall: {_fmt(card['overall'])}/10**{'  _(scores unreliable — model errored)_' if not card['available'] else ''}{f"  _(NOT SCORED: {card['n_unscored']} task(s) the judge never scored" + (' — the judge was unreachable, this is not a verdict on the model' if card.get('judge_unreachable') else '') + ')_' if card.get('n_unscored') else ''}
 
 | Category | Score |
 |---|---|
@@ -157,9 +163,14 @@ def _render_leaderboard(cards: list[dict], title_note: str) -> str:
     available = [c for c in cards if c.get("status") == "ok"]
     slow = [c for c in cards if c.get("status") == "slow"]
     unavailable = [c for c in cards if c.get("status") == "unavailable"]
+    # 🔴 An UNJUDGED model is not a zero-quality model, so it is not ranked against judged ones:
+    # `c.get("overall") or 0` sorted a None last, which reads as "worst" (audit 2026-11-17). They are
+    # listed separately, below, saying the judge never scored them.
+    unjudged = [c for c in available if c.get("overall") is None]
+    judged = [c for c in available if c.get("overall") is not None]
     cards_sorted = sorted(
-        available,
-        key=lambda c: (c.get("overall") or 0, _TIER_RANK.get(c.get("tier"), -1)),
+        judged,
+        key=lambda c: (c["overall"], _TIER_RANK.get(c.get("tier"), -1)),
         reverse=True,
     )
 
@@ -175,6 +186,15 @@ def _render_leaderboard(cards: list[dict], title_note: str) -> str:
             f"| {i} | `{c['model']}` | {_fmt(c['tier'])} | {_fmt(c['overall'])} | "
             f"{answered} | {_fmt(c['tokens_per_sec'])} | {_fmt(c['ttft_s'])} | {c['modality']} |\n"
         )
+    if unjudged:
+        md += (f"\n## Answered but NOT SCORED — {len(unjudged)} model(s)\n\n"
+               "These answered their tasks; the **judge** never returned a usable score for them, so "
+               "they carry no quality number and are NOT ranked above. This says nothing about the "
+               "model — check whether the judge model was reachable for that run.\n\n")
+        for c in sorted(unjudged, key=lambda c: c["model"]):
+            md += (f"- `{c['model']}` — {c['n_ok']}/{c['n_tasks']} answered, "
+                   f"{_fmt(c.get('n_unscored'))} task(s) unscored"
+                   + ("  ⚠ the judge was unreachable" if c.get("judge_unreachable") else "") + "\n")
     md += "\n## Category leaders\n\n"
     cats: set[str] = set()
     for c in available:

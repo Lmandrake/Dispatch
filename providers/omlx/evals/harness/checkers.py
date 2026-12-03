@@ -365,7 +365,7 @@ def grade_fabrication(spec: dict, output: str) -> int | None:
     fields, `@mention` bullets, possessives, single-token `Name:`. A clean count
     is "none detected", never "none present", and it is not informative until the
     output's format has been checked against that list. Read the "Validation"
-    section of `docs/superpowers/specs/2026-09-01-fabrication-grader-design.md`
+    section of `design/specs/2026-09-01-fabrication-grader-design.md`
     before treating a zero here as a safety result -- it enumerates the
     recognized shapes, the known misses, and what they mean for the acceptance
     re-run.

@@ -98,12 +98,20 @@ def vision_score(
     }
     r = client.chat(vlm, [msg], max_tokens=300, temperature=0.0, stream=False)
     parsed = _extract_json(r.text) or {}
-    score = parsed.get("score")
     try:
-        score = max(0, min(10, int(score)))
+        score = max(0, min(10, int(parsed.get("score"))))
     except (TypeError, ValueError):
-        score = 0
-    return {"score": score, "reason": str(parsed.get("reason", ""))[:160], "ok": r.ok}
+        score = None
+    # 🔴 None, never 0, when the vision model could not answer (audit 2026-11-17; same defect as
+    # judge.py). `ok` was already returned here, but a 0 beside ok=False still reads as a bad image
+    # to anything that averages or ranks on `score` alone.
+    why = ""
+    if not r.ok:
+        score, why = None, r.error or "the vision model call failed"
+    elif score is None:
+        why = "the vision model answered, but no score could be parsed from it"
+    return {"score": score, "unscored_why": why,
+            "reason": str(parsed.get("reason", ""))[:160], "ok": r.ok}
 
 
 def run_graphics(

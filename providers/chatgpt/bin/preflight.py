@@ -329,7 +329,13 @@ def main(argv=None) -> int:
                   f"Everything else on this machine is met; these are unread, not clear.")
         else:
             print("\nAll preconditions met on this machine.")
-    return 1 if blocked else (2 if fixable else 0)
+    # 🔴 An UNDETERMINED check is exit 4, never 0. The printed report has always said these are
+    # "unread, not clear", and the skill says `[?? ]` is never folded into "all preconditions met" --
+    # but this expression folded it, so a debug server unbound, no ChatGPT tab, or a broker that is
+    # not running all returned 0 and an agent gating its first consult on this code read the machine
+    # as cleared. That is the state where "the consult runs, something weaker answers, and the ledger
+    # says it was a review". Found by audit 2026-11-17.
+    return 1 if blocked else (2 if fixable else (4 if unknown else 0))
 
 
 if __name__ == "__main__":
